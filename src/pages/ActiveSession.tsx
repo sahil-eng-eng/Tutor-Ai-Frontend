@@ -54,7 +54,7 @@ import { useAudioQueue, stripTTSMarkup } from "@/hooks/useAudioQueue";
 import { ROUTES, STORAGE_KEYS, INACTIVITY_THRESHOLD_SECONDS, INACTIVITY_CHECK_INTERVAL_MS } from "@/lib/constants";
 import env from "@/lib/env";
 import { WhiteboardCanvas } from "@/components/WhiteboardCanvas";
-import type { McqQuestion, ActivityType, SSEEvent, ActiveWhiteboardItem, TutorEmotion, DoubtSSEEvent } from "@/types";
+import type { McqQuestion, ActivityType, SSEEvent, ActiveWhiteboardItem, TutorEmotion, DoubtSSEEvent, StreamBlock, NoteItem } from "@/types";
 
 type RightPanelMode = "outline" | "mcq" | "chat" | "notes";
 
@@ -112,6 +112,20 @@ export default function ActiveSession() {
   const [currentEmotion, setCurrentEmotion] = useState<TutorEmotion>("neutral");
   const [whiteboardItems, setWhiteboardItems] = useState<ActiveWhiteboardItem[]>([]);
   const sseRef = useRef<EventSource | null>(null);
+
+  // ── Structured block state (new streaming format) ────────────────────
+  const [segmentTitle, setSegmentTitle] = useState("");
+  const [segmentBlocks, setSegmentBlocks] = useState<{ id: string; title: string }[]>([]);
+  const [blockState, setBlockState] = useState<{
+    activeBlock: StreamBlock | null;
+    completedBlocks: StreamBlock[];
+  }>({ activeBlock: null, completedBlocks: [] });
+  const [userNotes, setUserNotes] = useState<NoteItem[]>([]);
+  const [aiNotes, setAiNotes] = useState<NoteItem[]>([]);
+  const [completedSegments, setCompletedSegments] = useState<
+    { id: string; title: string; blocks: StreamBlock[] }[]
+  >([]);
+  const [segmentComplete, setSegmentComplete] = useState(false);
 
   // â”€â”€ Interaction state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const [elapsed, setElapsed] = useState(0);
@@ -202,6 +216,10 @@ export default function ActiveSession() {
   useEffect(() => { elapsedRef.current = elapsed; });
   const segmentsLengthRef = useRef(0);
   useEffect(() => { segmentsLengthRef.current = segments.length; });
+  const segmentTitleRef = useRef("");
+  useEffect(() => { segmentTitleRef.current = segmentTitle; });
+  const blockStateRef = useRef<{ activeBlock: StreamBlock | null; completedBlocks: StreamBlock[] }>({ activeBlock: null, completedBlocks: [] });
+  useEffect(() => { blockStateRef.current = blockState; });
   // Track whether session data has loaded at least once so the SSE useEffect
   // can guard on it without putting `session` in its deps array.
   const sessionLoadedRef = useRef(false);
@@ -213,6 +231,27 @@ export default function ActiveSession() {
     if (!sessionId) return;
     recordActivityMutation.mutate({ activity_type: activityType, timestamp_in_session_seconds: elapsed });
   }, [sessionId, elapsed]);
+
+  const handleAddNote = useCallback((text: string) => {
+    setUserNotes((prev) => [
+      ...prev,
+      { id: `note-${Date.now()}-${Math.random().toString(36).slice(2)}`, text, type: "user" },
+    ]);
+  }, []);
+
+  const handleContinue = useCallback(() => {
+    const snapshotTitle = segmentTitleRef.current;
+    const snapshotBlocks = blockStateRef.current.completedBlocks;
+    setCompletedSegments((prev) => [
+      ...prev,
+      { id: `seg-${Date.now()}-${Math.random().toString(36).slice(2)}`, title: snapshotTitle, blocks: snapshotBlocks },
+    ]);
+    setSegmentComplete(false);
+    setCurrentSegmentOrder((prev) => {
+      const next = prev + 1;
+      return next <= segmentsLengthRef.current ? next : prev;
+    });
+  }, []);
 
   // â”€â”€ On mount: start session â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   useEffect(() => {
@@ -249,18 +288,35 @@ export default function ActiveSession() {
   // saved playbackIndexRef -- no backend re-hit needed.
 
   // Feed one buffered event into audio queue / UI state.
+  //
+  // ══════════════════════════════════════════════════════════════════════════════
+  // UNIVERSAL READING ORDER
+  // ══════════════════════════════════════════════════════════════════════════════
+  // If a chunk has readable_text, we stream it word-by-word via enqueueText
+  // BEFORE rendering the rich UI for that chunk. This makes every content type
+  // feel like a teacher speaking before showing the visual.
+  // ══════════════════════════════════════════════════════════════════════════════
   const processBufferEvent = useCallback((ev: SSEEvent, idx: number) => {
     switch (ev.type) {
       case "segment_start":
         setWhiteboardItems([]);
+        setSegmentTitle(ev.title);
+        setSegmentBlocks([]);
+        setBlockState({ activeBlock: null, completedBlocks: [] });
+        setSegmentComplete(false);
         break;
       case "emotion":
         setCurrentEmotion(ev.value);
         audioQueue.setEmotion(ev.value);
         break;
       case "text":
+        // Skip text chunks with is_visual_hint=true — the visual_hint chunk now
+        // carries its own readable_text so the duplicate is no longer needed
+        if (ev.is_visual_hint) {
+          break;
+        }
         audioQueue.enqueueText(
-          ev.value,
+          ev.readable_text || ev.value,
           (cleanText) => setStreamingText(cleanText),
           (cleanText) => {
             // Save progress: next event to resume from
@@ -270,6 +326,21 @@ export default function ActiveSession() {
               ...prev,
               { time: formatTime(elapsedRef.current), text: cleanText },
             ]);
+            // Also add completed text to the active block content
+            setBlockState((prev) =>
+              !prev.activeBlock
+                ? prev
+                : {
+                    ...prev,
+                    activeBlock: {
+                      ...prev.activeBlock,
+                      content: [
+                        ...prev.activeBlock.content,
+                        { kind: "text", value: cleanText },
+                      ],
+                    },
+                  }
+            );
           },
         );
         break;
@@ -285,10 +356,7 @@ export default function ActiveSession() {
       case "segment_end":
         audioQueue.markSegmentEnd().then(() => {
           setStreamingText("");
-          setCurrentSegmentOrder((prev) => {
-            const next = prev + 1;
-            return next <= segmentsLengthRef.current ? next : prev;
-          });
+          setSegmentComplete(true);
         });
         return false; // stop iteration
       case "session_end":
@@ -318,6 +386,204 @@ export default function ActiveSession() {
           setSelectedAnswer(null);
           setMcqResult(null);
           setRightPanel("mcq");
+        }
+        break;
+      }
+      // ── New structured streaming events ──────────────────────────────
+      case "block_start": {
+        const blockId = ev.blockId;
+        const blockTitle = ev.title;
+        // NOTE: Must be enqueued — NOT synchronous. If block_start ran synchronously
+        // during buffer replay, b2's state would overwrite b1 before b1's TTS callbacks
+        // fire, causing b1's content to be added to b2, and b1 to never complete correctly.
+        setSegmentBlocks((prev) => [...prev, { id: blockId, title: blockTitle }]);
+        audioQueue.enqueueCallback(() => {
+          setBlockState((prev) => ({
+            ...prev,
+            activeBlock: { id: blockId, title: blockTitle, content: [] },
+          }));
+        });
+        break;
+      }
+      case "block_end": {
+        const blockRefs = ev.references || [];
+        const blockNext = ev.next || [];
+        audioQueue.enqueueCallback(() => {
+          setBlockState((prev) => {
+            if (!prev.activeBlock) return prev;
+            return {
+              activeBlock: null,
+              completedBlocks: [
+                ...prev.completedBlocks,
+                { ...prev.activeBlock, references: blockRefs, next: blockNext },
+              ],
+            };
+          });
+        });
+        break;
+      }
+      case "section_start": {
+        const heading = ev.heading;
+        const sectionReadable = ev.readable_text;
+        if (sectionReadable) {
+          // Stream the section heading word-by-word, then render the heading UI
+          audioQueue.enqueueText(
+            sectionReadable,
+            (cleanText) => setStreamingText(cleanText),
+            () => {
+              setStreamingText("");
+              setBlockState((prev) =>
+                !prev.activeBlock
+                  ? prev
+                  : {
+                      ...prev,
+                      activeBlock: {
+                        ...prev.activeBlock,
+                        content: [...prev.activeBlock.content, { kind: "section", heading }],
+                      },
+                    }
+              );
+            },
+          );
+        } else {
+          audioQueue.enqueueCallback(() => {
+            setBlockState((prev) =>
+              !prev.activeBlock
+                ? prev
+                : {
+                    ...prev,
+                    activeBlock: {
+                      ...prev.activeBlock,
+                      content: [...prev.activeBlock.content, { kind: "section", heading }],
+                    },
+                  }
+            );
+          });
+        }
+        break;
+      }
+      case "visual_hint": {
+        const hintText = ev.text;
+        const hintReadable = ev.readable_text || hintText;
+        // Stream readable_text word-by-word, then render the visual hint card
+        audioQueue.enqueueText(
+          hintReadable,
+          (cleanText) => setStreamingText(cleanText),
+          () => {
+            playbackIndexRef.current = idx + 1;
+            setStreamingText("");
+            setBlockState((prev) =>
+              !prev.activeBlock
+                ? prev
+                : {
+                    ...prev,
+                    activeBlock: {
+                      ...prev.activeBlock,
+                      content: [...prev.activeBlock.content, { kind: "visual_hint", text: hintText }],
+                    },
+                  }
+            );
+            setAiNotes((prev) => [
+              ...prev,
+              { id: `ai-${Date.now()}-${Math.random().toString(36).slice(2)}`, text: hintText, type: "ai" },
+            ]);
+          },
+        );
+        break;
+      }
+      case "list_start":
+        audioQueue.enqueueCallback(() => {
+          setBlockState((prev) =>
+            !prev.activeBlock
+              ? prev
+              : {
+                  ...prev,
+                  activeBlock: {
+                    ...prev.activeBlock,
+                    content: [...prev.activeBlock.content, { kind: "list_start" }],
+                  },
+                }
+          );
+        });
+        break;
+      case "list_item": {
+        const itemValue = ev.value;
+        const itemReadable = ev.readable_text || itemValue;
+        // Stream readable_text word-by-word, then render the styled list card
+        audioQueue.enqueueText(
+          itemReadable,
+          (cleanText) => setStreamingText(cleanText),
+          () => {
+            playbackIndexRef.current = idx + 1;
+            setStreamingText("");
+            setBlockState((prev) =>
+              !prev.activeBlock
+                ? prev
+                : {
+                    ...prev,
+                    activeBlock: {
+                      ...prev.activeBlock,
+                      content: [...prev.activeBlock.content, { kind: "list_item", value: itemValue }],
+                    },
+                  }
+            );
+          },
+        );
+        break;
+      }
+      case "list_end":
+        audioQueue.enqueueCallback(() => {
+          setBlockState((prev) =>
+            !prev.activeBlock
+              ? prev
+              : {
+                  ...prev,
+                  activeBlock: {
+                    ...prev.activeBlock,
+                    content: [...prev.activeBlock.content, { kind: "list_end" }],
+                  },
+                }
+          );
+        });
+        break;
+      case "question": {
+        const { question, options, answer } = ev;
+        const qReadable = ev.readable_text;
+        if (qReadable) {
+          // Stream the question + options text word-by-word, then render the MCQ card
+          audioQueue.enqueueText(
+            qReadable,
+            (cleanText) => setStreamingText(cleanText),
+            () => {
+              playbackIndexRef.current = idx + 1;
+              setStreamingText("");
+              setBlockState((prev) =>
+                !prev.activeBlock
+                  ? prev
+                  : {
+                      ...prev,
+                      activeBlock: {
+                        ...prev.activeBlock,
+                        content: [...prev.activeBlock.content, { kind: "question", question, options, answer }],
+                      },
+                    }
+              );
+            },
+          );
+        } else {
+          audioQueue.enqueueCallback(() => {
+            setBlockState((prev) =>
+              !prev.activeBlock
+                ? prev
+                : {
+                    ...prev,
+                    activeBlock: {
+                      ...prev.activeBlock,
+                      content: [...prev.activeBlock.content, { kind: "question", question, options, answer }],
+                    },
+                  }
+            );
+          });
         }
         break;
       }
@@ -1482,12 +1748,20 @@ export default function ActiveSession() {
                 <div className="flex-1 flex items-center justify-center p-3">
                   <div className="w-full h-full rounded-sm bg-card border border-border overflow-hidden relative">
                     <WhiteboardCanvas
-                      items={whiteboardItems}
-                      streamingText={streamingText}
                       sessionTitle={sessionTitle}
                       isPaused={isPaused}
                       emotion={currentEmotion}
-                      recentLines={transcriptLines.slice(-2)}
+                      segmentTitle={segmentTitle}
+                      segmentBlocks={segmentBlocks}
+                      activeBlock={blockState.activeBlock}
+                      completedBlocks={blockState.completedBlocks}
+                      streamingText={streamingText}
+                      notes={[...userNotes, ...aiNotes]}
+                      onAddNote={handleAddNote}
+                      onPauseRequest={handlePause}
+                      segmentComplete={segmentComplete}
+                      completedSegments={completedSegments}
+                      onContinue={handleContinue}
                     />
                   </div>
                 </div>
@@ -1669,12 +1943,20 @@ export default function ActiveSession() {
               className="w-full h-full rounded-sm bg-card border border-border overflow-hidden relative"
             >
               <WhiteboardCanvas
-                items={whiteboardItems}
-                streamingText={streamingText}
                 sessionTitle={sessionTitle}
                 isPaused={isPaused}
                 emotion={currentEmotion}
-                recentLines={transcriptLines.slice(-2)}
+                segmentTitle={segmentTitle}
+                segmentBlocks={segmentBlocks}
+                activeBlock={blockState.activeBlock}
+                completedBlocks={blockState.completedBlocks}
+                streamingText={streamingText}
+                notes={[...userNotes, ...aiNotes]}
+                onAddNote={handleAddNote}
+                onPauseRequest={handlePause}
+                segmentComplete={segmentComplete}
+                completedSegments={completedSegments}
+                onContinue={handleContinue}
               />
 
               <button

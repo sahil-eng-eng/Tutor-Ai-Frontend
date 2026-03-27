@@ -37,7 +37,8 @@ type TtsTextItem = {
   onEnd?: (cleanText: string) => void;
 };
 type TtsSilenceItem = { kind: "silence"; durationMs: number };
-type TtsItem = TtsTextItem | TtsSilenceItem;
+type TtsCallbackItem = { kind: "callback"; fn: () => void };
+type TtsItem = TtsTextItem | TtsSilenceItem | TtsCallbackItem;
 
 // ── Controller — mutable state outside React renders ──────────────────────
 type Controller = {
@@ -85,6 +86,12 @@ function runLoop(ctrl: Controller): void {
         if (ctrl.epoch !== myEpoch) { ctrl.running = false; checkDrain(ctrl); return; }
         processNext();
       }, item.durationMs);
+      return;
+    }
+
+    if (item.kind === "callback") {
+      item.fn();
+      processNext();
       return;
     }
 
@@ -146,6 +153,7 @@ function runLoop(ctrl: Controller): void {
 export type UseAudioQueueReturn = {
   enqueueText: (text: string, onStart?: (c: string) => void, onEnd?: (c: string) => void) => void;
   enqueueSilence: (durationMs: number) => void;
+  enqueueCallback: (fn: () => void) => void;
   setEmotion: (emotion: TutorEmotion) => void;
   setVoiceId: (voiceId: string) => void;
   /** Calibrate speech rate so that `totalWords` fills `durationSeconds`. */
@@ -180,6 +188,12 @@ export function useAudioQueue(): UseAudioQueueReturn {
     enqueueSilence(durationMs) {
       const ctrl = getCtrl();
       ctrl.queue.push({ kind: "silence", durationMs });
+      runLoop(ctrl);
+    },
+
+    enqueueCallback(fn) {
+      const ctrl = getCtrl();
+      ctrl.queue.push({ kind: "callback", fn });
       runLoop(ctrl);
     },
 

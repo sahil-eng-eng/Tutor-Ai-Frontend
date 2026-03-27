@@ -36,6 +36,8 @@ export type SSEEmotionEvent = {
 export type SSETextEvent = {
   type: "text";
   value: string;
+  is_visual_hint?: boolean;
+  readable_text?: string;
 };
 
 export type SSEPauseEvent = {
@@ -78,6 +80,59 @@ export type SSEMcqDataEvent = {
 };
 export type SSEMcqEndEvent = { type: "mcq_end"; chunk: number };
 
+// ── STRUCTURED BLOCK / SEGMENT EVENTS ────────────────────────
+// New-format events emitted by the structured streaming backend.
+
+export type SSEBlockStartEvent = {
+  type: "block_start";
+  blockId: string;
+  title: string;
+  chunk?: number;
+};
+
+export type SSEBlockEndEvent = {
+  type: "block_end";
+  blockId: string;
+  references?: string[];
+  next?: string[];
+  chunk?: number;
+};
+
+export type SSESectionStartEvent = {
+  type: "section_start";
+  heading: string;
+  importance?: string;
+  readable_text?: string;
+  chunk?: number;
+};
+
+export type SSEVisualHintEvent = {
+  type: "visual_hint";
+  text: string;
+  readable_text?: string;
+  chunk?: number;
+};
+
+export type SSEListStartEvent = { type: "list_start"; chunk?: number };
+
+export type SSEListItemEvent = {
+  type: "list_item";
+  value: string;
+  readable_text?: string;
+  chunk?: number;
+};
+
+export type SSEListEndEvent = { type: "list_end"; chunk?: number };
+
+export type SSEQuestionEvent = {
+  type: "question";
+  question: string;
+  options: string[];
+  answer: string;
+  readable_text?: string;
+  chunk?: number;
+};
+
 // Discriminated union — covers every possible event from the stream
 export type SSEEvent =
   | SSESegmentStartEvent
@@ -90,7 +145,15 @@ export type SSEEvent =
   | SSEErrorEvent
   | SSEMcqStartEvent
   | SSEMcqDataEvent
-  | SSEMcqEndEvent;
+  | SSEMcqEndEvent
+  | SSEBlockStartEvent
+  | SSEBlockEndEvent
+  | SSESectionStartEvent
+  | SSEVisualHintEvent
+  | SSEListStartEvent
+  | SSEListItemEvent
+  | SSEListEndEvent
+  | SSEQuestionEvent;
 
 // ── ELEVENLABS VOICE TYPES ────────────────────────────────────
 
@@ -125,4 +188,30 @@ export type ActiveWhiteboardItem = {
   action: string;
   content_type: WhiteboardContentType;
   description: string;
+};
+
+// ── STRUCTURED BLOCK CONTENT TYPES ───────────────────────────
+// Used by WhiteboardCanvas to render the live streaming block content.
+
+export type BlockContentItem =
+  | { kind: "section"; heading: string }
+  | { kind: "visual_hint"; text: string }
+  | { kind: "text"; value: string }
+  | { kind: "list_start" }
+  | { kind: "list_item"; value: string }
+  | { kind: "list_end" }
+  | { kind: "question"; question: string; options: string[]; answer: string };
+
+export type StreamBlock = {
+  id: string;
+  title: string;
+  content: BlockContentItem[];
+  references?: string[];
+  next?: string[];
+};
+
+export type NoteItem = {
+  id: string;
+  text: string;
+  type: "user" | "ai";
 };
