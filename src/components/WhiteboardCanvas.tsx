@@ -77,7 +77,7 @@ function AnimatedText({ text }: { text: string }) {
 
 type RenderNode =
   | { kind: "section"; heading: string }
-  | { kind: "visual_hint"; text: string }
+  | { kind: "visual_hint"; text: string; image_url?: string | null }
   | { kind: "text"; value: string }
   | { kind: "list"; items: string[] }
   | { kind: "question"; question: string; options: string[]; answer: string };
@@ -212,6 +212,116 @@ function QuestionCard({
   );
 }
 
+// ── Image lightbox overlay ────────────────────────────────────────────────
+
+function ImageLightbox({ src, onClose }: { src: string; onClose: () => void }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <motion.img
+        initial={{ scale: 0.85, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        exit={{ scale: 0.85, opacity: 0 }}
+        transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+        src={src}
+        alt="Educational diagram"
+        className="max-w-[90vw] max-h-[85vh] object-contain rounded-xl shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      />
+      <button
+        onClick={onClose}
+        className="absolute top-4 right-4 h-8 w-8 rounded-full bg-white/10 text-white flex items-center justify-center hover:bg-white/20 transition-colors"
+      >
+        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+    </motion.div>
+  );
+}
+
+// ── Block image panel (right side of active block) ────────────────────────
+
+function BlockImagePanel({ imageUrl, blockTitle }: { imageUrl?: string | null; blockTitle: string }) {
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [imgError, setImgError] = useState(false);
+
+  if (!imageUrl && imageUrl !== null) return null;
+
+  // No visual_hint — don't show panel at all
+  // imageUrl === null means hint exists but image not ready yet (shimmer)
+  // imageUrl === undefined means no visual_hint in this block
+
+  return (
+    <>
+      <div className="w-[260px] shrink-0 border-l border-border/40 flex flex-col items-center justify-center p-3 bg-secondary/10">
+        <AnimatePresence mode="wait">
+          {imageUrl && !imgError ? (
+            <motion.div
+              key="image"
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+              className="w-full h-full flex items-center justify-center cursor-pointer group"
+              onClick={() => setLightboxOpen(true)}
+            >
+              <img
+                src={imageUrl}
+                alt={blockTitle}
+                className="max-w-full max-h-full object-contain rounded-lg shadow-md group-hover:shadow-lg transition-shadow"
+                onError={() => setImgError(true)}
+              />
+            </motion.div>
+          ) : imageUrl === null ? (
+            /* Shimmer placeholder — image generating */
+            <motion.div
+              key="shimmer"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="w-full h-full flex flex-col items-center justify-center gap-3"
+            >
+              <motion.div
+                animate={{ opacity: [0.3, 0.6, 0.3] }}
+                transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
+                className="w-[90%] aspect-[4/3] rounded-lg bg-gradient-to-br from-primary/10 via-primary/5 to-secondary/20 border border-primary/10"
+              />
+              <span className="text-[9px] text-muted-foreground/40 font-medium">Generating image...</span>
+            </motion.div>
+          ) : (
+            /* Fallback — generation failed */
+            <motion.div
+              key="fallback"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              className="w-full h-full flex flex-col items-center justify-center gap-2 text-muted-foreground/30"
+            >
+              <svg className="h-10 w-10" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <circle cx="8.5" cy="8.5" r="1.5" />
+                <path d="M21 15l-5-5L5 21" />
+              </svg>
+              <span className="text-[9px]">Image unavailable</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+      <AnimatePresence>
+        {lightboxOpen && imageUrl && (
+          <ImageLightbox src={imageUrl} onClose={() => setLightboxOpen(false)} />
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
+
 // ── Block content renderer (lives inside the open "TV screen" card) ────────
 
 function BlockContentRenderer({
@@ -336,6 +446,9 @@ function CompletedBlockAccordion({ block, index }: { block: StreamBlock; index: 
           </svg>
         </div>
         <span className="text-[11px] font-medium text-foreground flex-1 truncate leading-snug">{block.title}</span>
+        {block.imageUrl && (
+          <img src={block.imageUrl} alt="" className="h-6 w-6 rounded object-cover border border-border/50 shrink-0" />
+        )}
         <motion.svg
           animate={{ rotate: open ? 180 : 0 }}
           transition={{ duration: 0.2 }}
@@ -366,6 +479,11 @@ function CompletedBlockAccordion({ block, index }: { block: StreamBlock; index: 
                         <span className="text-[9px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Visual Hint</span>
                       </div>
                       <p className="text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed px-2.5 py-2">{node.text}</p>
+                      {node.image_url && (
+                        <div className="px-2.5 pb-2">
+                          <img src={node.image_url} alt="Diagram" className="w-full max-h-36 object-contain rounded-md border border-amber-300/30" />
+                        </div>
+                      )}
                     </div>
                   );
                 }
@@ -408,108 +526,170 @@ type TreeNode = {
   depth: number;
 };
 
+// ── Vibrant color palette for tree nodes ──────────────────────────────────
+
+const TREE_NODE_COLORS = [
+  { bg: "bg-blue-50 dark:bg-blue-950/40", border: "border-blue-300/50 dark:border-blue-700/50", accent: "bg-blue-500", text: "text-blue-700 dark:text-blue-300", arrow: "#3b82f6" },
+  { bg: "bg-violet-50 dark:bg-violet-950/40", border: "border-violet-300/50 dark:border-violet-700/50", accent: "bg-violet-500", text: "text-violet-700 dark:text-violet-300", arrow: "#8b5cf6" },
+  { bg: "bg-emerald-50 dark:bg-emerald-950/40", border: "border-emerald-300/50 dark:border-emerald-700/50", accent: "bg-emerald-500", text: "text-emerald-700 dark:text-emerald-300", arrow: "#10b981" },
+  { bg: "bg-amber-50 dark:bg-amber-950/40", border: "border-amber-300/50 dark:border-amber-700/50", accent: "bg-amber-500", text: "text-amber-700 dark:text-amber-300", arrow: "#f59e0b" },
+  { bg: "bg-rose-50 dark:bg-rose-950/40", border: "border-rose-300/50 dark:border-rose-700/50", accent: "bg-rose-500", text: "text-rose-700 dark:text-rose-300", arrow: "#f43f5e" },
+  { bg: "bg-cyan-50 dark:bg-cyan-950/40", border: "border-cyan-300/50 dark:border-cyan-700/50", accent: "bg-cyan-500", text: "text-cyan-700 dark:text-cyan-300", arrow: "#06b6d4" },
+  { bg: "bg-orange-50 dark:bg-orange-950/40", border: "border-orange-300/50 dark:border-orange-700/50", accent: "bg-orange-500", text: "text-orange-700 dark:text-orange-300", arrow: "#f97316" },
+  { bg: "bg-pink-50 dark:bg-pink-950/40", border: "border-pink-300/50 dark:border-pink-700/50", accent: "bg-pink-500", text: "text-pink-700 dark:text-pink-300", arrow: "#ec4899" },
+];
+
 function BlockReferenceTree({ blocks }: { blocks: StreamBlock[] }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [nodePositions, setNodePositions] = useState<Record<string, { x: number; y: number; w: number; h: number }>>({});
-  const nodeRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState<{ id: string } | { canvas: true } | null>(null);
+  const dragStart = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
+  const [nodeOffsets, setNodeOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
 
-  // Build the tree structure
-  const { layers, refCountMap, blockMap } = useMemo(() => {
+  // Color assignment per block (stable via index)
+  const colorMap = useMemo(() => {
+    const m = new Map<string, typeof TREE_NODE_COLORS[0]>();
+    blocks.forEach((b, i) => m.set(b.id, TREE_NODE_COLORS[i % TREE_NODE_COLORS.length]));
+    return m;
+  }, [blocks]);
+
+  // Build tree structure — layers by depth (horizontal: column = depth)
+  const { columns, blockMap, edges } = useMemo(() => {
     const bMap = new Map<string, StreamBlock>();
-    const referencedBy = new Map<string, string[]>(); // blockId -> list of blocks that reference it
-    const refCounts = new Map<string, number>();
+    blocks.forEach((b) => bMap.set(b.id, b));
 
-    blocks.forEach((b) => {
-      bMap.set(b.id, b);
-      refCounts.set(b.id, 0);
-    });
-
-    // Count how many blocks reference each block
-    blocks.forEach((b) => {
-      (b.references || []).forEach((refId) => {
-        refCounts.set(refId, (refCounts.get(refId) || 0) + 1);
-        const existing = referencedBy.get(refId) || [];
-        existing.push(b.id);
-        referencedBy.set(refId, existing);
-      });
-    });
-
-    // Identify root blocks (no references) and arrange in layers by depth
     const depths = new Map<string, number>();
     const visited = new Set<string>();
 
     function computeDepth(id: string): number {
       if (depths.has(id)) return depths.get(id)!;
-      if (visited.has(id)) return 0; // cycle guard
+      if (visited.has(id)) return 0;
       visited.add(id);
       const block = bMap.get(id);
       const refs = block?.references || [];
-      if (refs.length === 0) {
-        depths.set(id, 0);
-        return 0;
-      }
+      if (refs.length === 0) { depths.set(id, 0); return 0; }
       const maxParent = Math.max(...refs.map((r) => (bMap.has(r) ? computeDepth(r) : -1)));
       const d = maxParent + 1;
       depths.set(id, d);
       return d;
     }
-
     blocks.forEach((b) => computeDepth(b.id));
 
-    // Group into layers
-    const layerMap = new Map<number, StreamBlock[]>();
+    const colMap = new Map<number, StreamBlock[]>();
     blocks.forEach((b) => {
       const d = depths.get(b.id) || 0;
-      if (!layerMap.has(d)) layerMap.set(d, []);
-      layerMap.get(d)!.push(b);
+      if (!colMap.has(d)) colMap.set(d, []);
+      colMap.get(d)!.push(b);
     });
+    const maxDepth = Math.max(...Array.from(colMap.keys()), 0);
+    const cols: StreamBlock[][] = [];
+    for (let d = 0; d <= maxDepth; d++) cols.push(colMap.get(d) || []);
 
-    const sortedLayers: StreamBlock[][] = [];
-    const maxDepth = Math.max(...Array.from(layerMap.keys()), 0);
-    for (let d = 0; d <= maxDepth; d++) {
-      sortedLayers.push(layerMap.get(d) || []);
-    }
-
-    return { layers: sortedLayers, refCountMap: refCounts, blockMap: bMap };
-  }, [blocks]);
-
-  // Measure node positions after render
-  useEffect(() => {
-    const measure = () => {
-      const container = containerRef.current;
-      if (!container) return;
-      const containerRect = container.getBoundingClientRect();
-      const positions: Record<string, { x: number; y: number; w: number; h: number }> = {};
-      Object.entries(nodeRefs.current).forEach(([id, el]) => {
-        if (!el) return;
-        const rect = el.getBoundingClientRect();
-        positions[id] = {
-          x: rect.left - containerRect.left + rect.width / 2,
-          y: rect.top - containerRect.top + rect.height / 2,
-          w: rect.width,
-          h: rect.height,
-        };
-      });
-      setNodePositions(positions);
-    };
-    // Measure after layout + animation
-    const timer = setTimeout(measure, 350);
-    return () => clearTimeout(timer);
-  }, [layers, expandedId]);
-
-  // Compute all edges: arrow from referenced block → block that references it
-  const edges = useMemo(() => {
-    const result: { from: string; to: string }[] = [];
+    const edgeList: { from: string; to: string }[] = [];
     blocks.forEach((b) => {
       (b.references || []).forEach((refId) => {
-        if (blockMap.has(refId)) {
-          result.push({ from: refId, to: b.id });
-        }
+        if (bMap.has(refId)) edgeList.push({ from: refId, to: b.id });
       });
     });
-    return result;
-  }, [blocks, blockMap]);
+
+    return { columns: cols, blockMap: bMap, edges: edgeList };
+  }, [blocks]);
+
+  // Node positions — computed from column/row index + offsets from dragging
+  const NODE_W = 200;
+  const NODE_H_COLLAPSED = 72;
+  const NODE_H_EXPANDED = 280;
+  const COL_GAP = 80;
+  const ROW_GAP = 24;
+
+  const nodePositions = useMemo(() => {
+    const positions: Record<string, { x: number; y: number; w: number; h: number }> = {};
+    columns.forEach((col, colIdx) => {
+      const totalH = col.reduce((sum, b) => {
+        const h = expandedId === b.id ? NODE_H_EXPANDED : NODE_H_COLLAPSED;
+        return sum + h + ROW_GAP;
+      }, -ROW_GAP);
+      let y = -totalH / 2;
+      col.forEach((b) => {
+        const h = expandedId === b.id ? NODE_H_EXPANDED : NODE_H_COLLAPSED;
+        const off = nodeOffsets[b.id] || { dx: 0, dy: 0 };
+        positions[b.id] = {
+          x: colIdx * (NODE_W + COL_GAP) + off.dx,
+          y: y + off.dy,
+          w: NODE_W,
+          h,
+        };
+        y += h + ROW_GAP;
+      });
+    });
+    return positions;
+  }, [columns, expandedId, nodeOffsets]);
+
+  // Canvas bounds for centering
+  const canvasBounds = useMemo(() => {
+    const vals = Object.values(nodePositions);
+    if (vals.length === 0) return { minX: 0, minY: 0, maxX: 400, maxY: 300 };
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    vals.forEach(({ x, y, w, h }) => {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x + w > maxX) maxX = x + w;
+      if (y + h > maxY) maxY = y + h;
+    });
+    return { minX, minY, maxX, maxY };
+  }, [nodePositions]);
+
+  // Auto-center on first render
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const { minX, minY, maxX, maxY } = canvasBounds;
+    const cw = el.clientWidth, ch = el.clientHeight;
+    const tw = maxX - minX + 80, th = maxY - minY + 80;
+    const fitZoom = Math.min(cw / tw, ch / th, 1);
+    setZoom(fitZoom);
+    setPan({ x: (cw - tw * fitZoom) / 2 - minX * fitZoom + 40 * fitZoom, y: (ch - th * fitZoom) / 2 - minY * fitZoom + 40 * fitZoom });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blocks.length]);
+
+  // Wheel zoom
+  const handleWheel = useCallback((e: React.WheelEvent) => {
+    e.preventDefault();
+    const delta = -e.deltaY * 0.001;
+    setZoom((z) => Math.max(0.2, Math.min(3, z + delta)));
+  }, []);
+
+  // Pointer events for dragging
+  const handlePointerDown = useCallback((e: React.PointerEvent, nodeId?: string) => {
+    if (nodeId) {
+      setDragging({ id: nodeId });
+      dragStart.current = { x: e.clientX, y: e.clientY, panX: (nodeOffsets[nodeId]?.dx || 0), panY: (nodeOffsets[nodeId]?.dy || 0) };
+    } else {
+      setDragging({ canvas: true });
+      dragStart.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
+    }
+    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+  }, [nodeOffsets, pan]);
+
+  const handlePointerMove = useCallback((e: React.PointerEvent) => {
+    if (!dragging) return;
+    const dx = e.clientX - dragStart.current.x;
+    const dy = e.clientY - dragStart.current.y;
+    if ("canvas" in dragging) {
+      setPan({ x: dragStart.current.panX + dx, y: dragStart.current.panY + dy });
+    } else {
+      setNodeOffsets((prev) => ({
+        ...prev,
+        [dragging.id]: { dx: dragStart.current.panX + dx / zoom, dy: dragStart.current.panY + dy / zoom },
+      }));
+    }
+  }, [dragging, zoom]);
+
+  const handlePointerUp = useCallback(() => {
+    setDragging(null);
+  }, []);
 
   const hasReferences = edges.length > 0;
 
@@ -517,7 +697,6 @@ function BlockReferenceTree({ blocks }: { blocks: StreamBlock[] }) {
     return <p className="text-xs text-muted-foreground text-center pt-6">No blocks recorded.</p>;
   }
 
-  // If no references at all, fall back to simple accordion list
   if (!hasReferences) {
     return (
       <div className="space-y-2">
@@ -529,198 +708,165 @@ function BlockReferenceTree({ blocks }: { blocks: StreamBlock[] }) {
   }
 
   return (
-    <div ref={containerRef} className="relative w-full min-h-[200px]">
-      {/* SVG layer for bezier arrows */}
-      <svg className="absolute inset-0 w-full h-full pointer-events-none z-0" style={{ overflow: "visible" }}>
-        {edges.map(({ from, to }) => {
-          const fromPos = nodePositions[from];
-          const toPos = nodePositions[to];
-          if (!fromPos || !toPos) return null;
-          // Bezier from bottom of parent to top of child
-          const x1 = fromPos.x;
-          const y1 = fromPos.y + fromPos.h / 2;
-          const x2 = toPos.x;
-          const y2 = toPos.y - toPos.h / 2;
-          const midY = (y1 + y2) / 2;
+    <div
+      ref={canvasRef}
+      className="relative w-full h-full overflow-hidden cursor-grab active:cursor-grabbing select-none"
+      onWheel={handleWheel}
+      onPointerDown={(e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.canvasBg) handlePointerDown(e); }}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+    >
+      {/* Transformed canvas layer */}
+      <div
+        data-canvas-bg="true"
+        style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, transformOrigin: "0 0" }}
+        className="absolute inset-0"
+      >
+        {/* SVG layer for bezier arrows */}
+        <svg className="absolute pointer-events-none" style={{ overflow: "visible", width: 1, height: 1 }}>
+          {edges.map(({ from, to }) => {
+            const fp = nodePositions[from];
+            const tp = nodePositions[to];
+            if (!fp || !tp) return null;
+            const fromColor = colorMap.get(from);
+            const x1 = fp.x + fp.w;
+            const y1 = fp.y + fp.h / 2;
+            const x2 = tp.x;
+            const y2 = tp.y + tp.h / 2;
+            const cpOffset = Math.max(40, Math.abs(x2 - x1) * 0.4);
+            return (
+              <g key={`${from}-${to}`}>
+                <path
+                  d={`M ${x1} ${y1} C ${x1 + cpOffset} ${y1}, ${x2 - cpOffset} ${y2}, ${x2} ${y2}`}
+                  fill="none"
+                  stroke={fromColor?.arrow || "#3b82f6"}
+                  strokeWidth={2}
+                  opacity={0.5}
+                />
+                <polygon
+                  points={`${x2 - 8},${y2 - 4} ${x2},${y2} ${x2 - 8},${y2 + 4}`}
+                  fill={fromColor?.arrow || "#3b82f6"}
+                  opacity={0.6}
+                />
+              </g>
+            );
+          })}
+        </svg>
+
+        {/* Node cards */}
+        {blocks.map((blk) => {
+          const pos = nodePositions[blk.id];
+          if (!pos) return null;
+          const color = colorMap.get(blk.id)!;
+          const isExpanded = expandedId === blk.id;
+          const isRoot = (blk.references || []).length === 0;
+          const nodes = buildRenderNodes(blk.content);
+          const previewText = nodes.find((n) => n.kind === "text")
+            ? (nodes.find((n) => n.kind === "text") as { kind: "text"; value: string }).value.slice(0, 60) + "..."
+            : "";
+
           return (
-            <g key={`${from}-${to}`}>
-              <path
-                d={`M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`}
-                fill="none"
-                stroke="currentColor"
-                className="text-primary/30"
-                strokeWidth={1.5}
-                strokeDasharray="4 3"
-              />
-              {/* Arrow head */}
-              <polygon
-                points={`${x2 - 4},${y2 - 6} ${x2 + 4},${y2 - 6} ${x2},${y2}`}
-                fill="currentColor"
-                className="text-primary/40"
-              />
-            </g>
-          );
-        })}
-      </svg>
+            <motion.div
+              key={blk.id}
+              initial={{ opacity: 0, scale: 0.92 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+              style={{ position: "absolute", left: pos.x, top: pos.y, width: pos.w, height: pos.h }}
+              className={cn(
+                "rounded-xl border-2 overflow-hidden shadow-md cursor-grab active:cursor-grabbing transition-shadow hover:shadow-lg",
+                color.bg, color.border,
+              )}
+              onPointerDown={(e) => { e.stopPropagation(); handlePointerDown(e, blk.id); }}
+            >
+              {/* Color accent strip */}
+              <div className={cn("h-1 w-full", color.accent)} />
 
-      {/* Node layers */}
-      <div className="relative z-10 space-y-6 py-2">
-        {layers.map((layer, layerIdx) => (
-          <div key={layerIdx} className="flex flex-wrap justify-center gap-3">
-            {layer.map((blk) => {
-              const rc = refCountMap.get(blk.id) || 0;
-              const isExpanded = expandedId === blk.id;
-              const isRoot = (blk.references || []).length === 0;
-              const nodes = buildRenderNodes(blk.content);
-              const previewText = nodes.find((n) => n.kind === "text")
-                ? (nodes.find((n) => n.kind === "text") as { kind: "text"; value: string }).value.slice(0, 80) + "..."
-                : "";
-
-              return (
-                <motion.div
-                  key={blk.id}
-                  ref={(el) => { nodeRefs.current[blk.id] = el; }}
-                  initial={{ opacity: 0, y: 10, scale: 0.95 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  transition={{ delay: layerIdx * 0.08 + 0.02, duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-                  className={cn(
-                    "rounded-xl border overflow-hidden shadow-sm cursor-pointer transition-all duration-200",
-                    isRoot ? "border-primary/30 bg-primary/5" : "border-border bg-card",
-                    rc > 1 && "ring-1 ring-primary/20",
-                    isExpanded ? "w-full max-w-md" : "w-fit max-w-md ",
+              {/* Header */}
+              <div className="px-3 py-2 flex items-center gap-2">
+                <div className={cn("h-5 w-5 rounded-full shrink-0 flex items-center justify-center", color.accent)}>
+                  {isRoot ? (
+                    <svg className="h-3 w-3 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                      <circle cx="12" cy="12" r="3" /><path d="M12 2v4m0 12v4m-10-10h4m12 0h4" />
+                    </svg>
+                  ) : (
+                    <svg className="h-3 w-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                    </svg>
                   )}
-                  onClick={() => setExpandedId(isExpanded ? null : blk.id)}
+                </div>
+                <p className={cn("text-[11px] font-bold flex-1 truncate", color.text)}>{blk.title}</p>
+                {blk.imageUrl && (
+                  <img src={blk.imageUrl} alt="" className="h-6 w-6 rounded object-cover border border-border/30 shrink-0" />
+                )}
+                <button
+                  onClick={(e) => { e.stopPropagation(); setExpandedId(isExpanded ? null : blk.id); }}
+                  className="h-5 w-5 rounded-full bg-black/5 dark:bg-white/10 flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/20 transition-colors shrink-0"
                 >
-                  {/* Node header */}
-                  <div className={cn(
-                    "px-3 py-2 flex items-center gap-2",
-                    isRoot ? "bg-primary/8 border-b border-primary/15" : "bg-secondary/30 border-b border-border/50",
-                  )}>
-                    <div className={cn(
-                      "h-5 w-5 rounded-full border flex items-center justify-center shrink-0 text-[9px] font-bold",
-                      isRoot ? "border-primary/40 bg-primary/15 text-primary" : "border-success/40 bg-success/15 text-success",
-                    )}>
-                      {isRoot ? (
-                        <svg className="h-2.5 w-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
-                          <circle cx="12" cy="12" r="3" />
-                          <path d="M12 2v4m0 12v4m-10-10h4m12 0h4" />
-                        </svg>
-                      ) : (
-                        <svg className="h-2.5 w-2.5 text-success" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                        </svg>
-                      )}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className={cn("text-[11px] font-semibold truncate", isRoot ? "text-primary" : "text-foreground")}>
-                        {blk.title}
-                      </p>
-                      <p className="text-[8px] text-muted-foreground/50 font-mono">{blk.id}</p>
-                    </div>
-                    {rc > 0 && (
-                      <span className="shrink-0 text-[8px] font-bold bg-primary/15 text-primary rounded-full px-1.5 py-0.5">
-                        {rc} ref{rc > 1 ? "s" : ""}
-                      </span>
-                    )}
-                    <motion.svg
-                      animate={{ rotate: isExpanded ? 180 : 0 }}
-                      transition={{ duration: 0.2 }}
-                      className="h-3 w-3 text-muted-foreground shrink-0"
-                      fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}
-                    >
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                    </motion.svg>
-                  </div>
+                  <motion.svg
+                    animate={{ rotate: isExpanded ? 90 : 0 }}
+                    transition={{ duration: 0.15 }}
+                    className="h-3 w-3 text-muted-foreground"
+                    fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}
+                  >
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                  </motion.svg>
+                </button>
+              </div>
 
-                  {/* Collapsed preview */}
-                  {!isExpanded && previewText && (
-                    <p className="px-3 py-1.5 text-[10px] text-muted-foreground/60 leading-snug line-clamp-2">
-                      {previewText}
-                    </p>
-                  )}
+              {/* Collapsed preview */}
+              {!isExpanded && previewText && (
+                <p className="px-3 pb-2 text-[10px] text-muted-foreground/60 leading-snug line-clamp-2">{previewText}</p>
+              )}
 
-                  {/* References badge (collapsed) */}
-                  {!isExpanded && (blk.references || []).length > 0 && (
-                    <div className="px-3 pb-1.5 flex gap-1 flex-wrap">
+              {/* Expanded content */}
+              {isExpanded && (
+                <div className="px-3 pb-2 pt-1 space-y-1.5 border-t border-border/30 overflow-y-auto" style={{ maxHeight: pos.h - 50 }}>
+                  {(blk.references || []).length > 0 && (
+                    <div className="flex items-center gap-1 flex-wrap pb-0.5">
+                      <span className="text-[8px] text-muted-foreground/50">Refs:</span>
                       {(blk.references || []).map((refId) => (
-                        <span key={refId} className="text-[8px] bg-secondary/80 text-muted-foreground/60 rounded px-1.5 py-0.5 font-mono">
-                          ← {refId}
-                        </span>
+                        <span key={refId} className="text-[8px] bg-black/5 dark:bg-white/10 rounded-full px-1.5 py-0.5 font-mono">{blockMap.get(refId)?.title || refId}</span>
                       ))}
                     </div>
                   )}
-
-                  {/* Expanded content */}
-                  <AnimatePresence initial={false}>
-                    {isExpanded && (
-                      <motion.div
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: "auto", opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-                        className="overflow-hidden"
-                      >
-                        <div className="px-3 pb-3 pt-1.5 space-y-2 border-t border-border/50 max-h-[300px] overflow-y-auto">
-                          {/* Show references links */}
-                          {(blk.references || []).length > 0 && (
-                            <div className="flex items-center gap-1.5 flex-wrap pb-1">
-                              <span className="text-[9px] text-muted-foreground/50 font-medium">Depends on:</span>
-                              {(blk.references || []).map((refId) => {
-                                const refBlock = blockMap.get(refId);
-                                return (
-                                  <button
-                                    key={refId}
-                                    onClick={(e) => { e.stopPropagation(); setExpandedId(refId); }}
-                                    className="text-[9px] bg-primary/10 text-primary rounded-full px-2 py-0.5 font-medium hover:bg-primary/20 transition-colors"
-                                  >
-                                    ← {refBlock?.title || refId}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-                          {nodes.map((node, ni) => {
-                            if (node.kind === "section") return <p key={ni} className="text-[11px] font-semibold text-foreground/70 pt-0.5">{node.heading}</p>;
-                            if (node.kind === "visual_hint") {
-                              return (
-                                <div key={ni} className="rounded-lg border border-amber-400/30 bg-amber-50 dark:bg-amber-950/30 overflow-hidden">
-                                  <div className="flex items-center gap-1.5 px-2.5 py-1 border-b border-amber-400/20 bg-amber-100/50 dark:bg-amber-900/20">
-                                    <span className="text-xs">💡</span>
-                                    <span className="text-[9px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Visual Hint</span>
-                                  </div>
-                                  <p className="text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed px-2.5 py-2">{node.text}</p>
-                                </div>
-                              );
-                            }
-                            if (node.kind === "text") return <p key={ni} className="text-[11px] text-foreground/70 leading-relaxed">{node.value.replace(/\*\*([^*]+)\*\*/g, "$1")}</p>;
-                            if (node.kind === "list") {
-                              return (
-                                <div key={ni} className="space-y-1.5">
-                                  {node.items.map((item, j) => (
-                                    <div key={j} className="flex items-start gap-2 rounded-lg border border-primary/15 bg-primary/5 px-2.5 py-2">
-                                      <span className="h-4 w-4 rounded-full bg-primary/15 border border-primary/25 text-[9px] font-bold text-primary flex items-center justify-center shrink-0 mt-0.5">
-                                        {j + 1}
-                                      </span>
-                                      <p className="text-[11px] text-foreground/80 leading-snug flex-1">{item.replace(/^[•\-*]\s*/, "")}</p>
-                                    </div>
-                                  ))}
-                                </div>
-                              );
-                            }
-                            if (node.kind === "question") {
-                              return <QuestionCard key={ni} question={node.question} options={node.options} answer={node.answer} />;
-                            }
-                            return null;
-                          })}
+                  {nodes.map((node, ni) => {
+                    if (node.kind === "section") return <p key={ni} className="text-[10px] font-semibold text-foreground/70">{node.heading}</p>;
+                    if (node.kind === "visual_hint") {
+                      return (
+                        <div key={ni} className="rounded border border-amber-400/30 bg-amber-50 dark:bg-amber-950/30 p-2">
+                          <p className="text-[10px] text-amber-800 dark:text-amber-200 leading-snug">{node.text}</p>
+                          {node.image_url && <img src={node.image_url} alt="Diagram" className="mt-1 w-full max-h-24 object-contain rounded" />}
                         </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </motion.div>
-              );
-            })}
-          </div>
-        ))}
+                      );
+                    }
+                    if (node.kind === "text") return <p key={ni} className="text-[10px] text-foreground/70 leading-snug">{node.value.replace(/\*\*([^*]+)\*\*/g, "$1")}</p>;
+                    if (node.kind === "list") {
+                      return (
+                        <div key={ni} className="space-y-1">
+                          {node.items.map((item, j) => (
+                            <div key={j} className="flex items-start gap-1.5">
+                              <span className="text-[8px] font-bold text-muted-foreground/50 mt-0.5">{j + 1}.</span>
+                              <p className="text-[10px] text-foreground/70 leading-snug flex-1">{item.replace(/^[•\-*]\s*/, "")}</p>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    }
+                    if (node.kind === "question") return <QuestionCard key={ni} question={node.question} options={node.options} answer={node.answer} />;
+                    return null;
+                  })}
+                </div>
+              )}
+            </motion.div>
+          );
+        })}
+      </div>
+
+      {/* Zoom controls */}
+      <div className="absolute bottom-3 right-3 flex items-center gap-1 bg-card/90 border border-border/50 rounded-lg px-1.5 py-1 shadow-sm z-10">
+        <button onClick={() => setZoom((z) => Math.max(0.2, z - 0.15))} className="h-6 w-6 flex items-center justify-center rounded hover:bg-secondary/60 text-xs font-bold text-muted-foreground">−</button>
+        <span className="text-[9px] font-mono text-muted-foreground/60 w-8 text-center">{Math.round(zoom * 100)}%</span>
+        <button onClick={() => setZoom((z) => Math.min(3, z + 0.15))} className="h-6 w-6 flex items-center justify-center rounded hover:bg-secondary/60 text-xs font-bold text-muted-foreground">+</button>
       </div>
     </div>
   );
@@ -806,6 +952,57 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
     window.addEventListener("mouseup", onMouseUp);
   }, [sidebarWidth]);
 
+  // ── Resizable + collapsible TOP_PART ─────────────────────────────────
+  const [topPartHeight, setTopPartHeight] = useState(44);
+  const [topCollapsed, setTopCollapsed] = useState(false);
+  const [isTopDragging, setIsTopDragging] = useState(false);
+
+  const handleTopDragStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = topPartHeight;
+    setIsTopDragging(true);
+
+    const onMouseMove = (ev: MouseEvent) => {
+      const delta = ev.clientY - startY;
+      setTopPartHeight(Math.min(200, Math.max(32, startH + delta)));
+    };
+    const onMouseUp = () => {
+      setIsTopDragging(false);
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+  }, [topPartHeight]);
+
+  // ── Resizable + collapsible BOTTOM_PART ──────────────────────────────
+  const [bottomPartHeight, setBottomPartHeight] = useState(120);
+  const [bottomCollapsed, setBottomCollapsed] = useState(false);
+  const [isBottomDragging, setIsBottomDragging] = useState(false);
+
+  // ── Mini player ──────────────────────────────────────────────────────
+  const [miniPlayerActive, setMiniPlayerActive] = useState(false);
+
+  const handleBottomDragStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = bottomPartHeight;
+    setIsBottomDragging(true);
+
+    const onMouseMove = (ev: MouseEvent) => {
+      const delta = startY - ev.clientY; // inverted: dragging up = bigger
+      setBottomPartHeight(Math.min(400, Math.max(50, startH + delta)));
+    };
+    const onMouseUp = () => {
+      setIsBottomDragging(false);
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+  }, [bottomPartHeight]);
+
   const handleAddNote = useCallback(() => {
     const text = noteInput.trim();
     if (!text || !onAddNote) return;
@@ -817,6 +1014,11 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
     setBlockNavOpen(true);
     if (!isPaused) onPauseRequest?.();
   }, [isPaused, onPauseRequest]);
+
+  // Reset mini player when active block changes
+  useEffect(() => {
+    setMiniPlayerActive(false);
+  }, [activeBlock?.id]);
 
   const hasAnyContent = activeBlock !== null || completedBlocks.length > 0 || !!segmentTitle;
   const isStreamingActive = !!activeBlock || !!streamingText;
@@ -865,7 +1067,33 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
       </AnimatePresence>
 
       {/* ─────────────────────── TOP_PART ─────────────────────────────────── */}
-      <div className="shrink-0 px-3 pt-2 pb-1.5 flex items-center gap-2 border-b border-border/50 overflow-hidden">
+      <AnimatePresence initial={false}>
+        {topCollapsed ? (
+          /* Collapsed tab — click to restore */
+          <motion.button
+            key="top-collapsed-tab"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 20, opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={() => setTopCollapsed(false)}
+            className="shrink-0 w-full flex items-center justify-center gap-1 bg-secondary/30 border-b border-border/40 text-muted-foreground/50 hover:bg-secondary/50 transition-colors cursor-pointer"
+          >
+            <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+            </svg>
+            <span className="text-[8px] font-medium uppercase tracking-wider">Show Header</span>
+          </motion.button>
+        ) : (
+          <motion.div
+            key="top-part"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: topPartHeight, opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={isTopDragging ? { duration: 0 } : { duration: 0.25 }}
+            className="shrink-0 relative overflow-hidden border-b border-border/50"
+          >
+            <div className="h-full px-3 pt-2 pb-1.5 flex items-center gap-2 overflow-hidden">
         <motion.div
           animate={isPaused ? { opacity: 0.3 } : { opacity: [1, 0.25, 1] }}
           transition={{ duration: 1.8, repeat: isPaused ? 0 : Infinity }}
@@ -942,7 +1170,27 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
             </svg>
           </motion.button>
         )}
-      </div>
+
+              {/* Collapse button */}
+              <button
+                onClick={() => setTopCollapsed(true)}
+                title="Collapse header"
+                className="h-5 w-5 shrink-0 rounded flex items-center justify-center text-muted-foreground/35 hover:text-muted-foreground hover:bg-secondary transition-colors"
+              >
+                <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
+                </svg>
+              </button>
+            </div>
+
+            {/* Resize handle at bottom edge */}
+            <div
+              onMouseDown={handleTopDragStart}
+              className="absolute bottom-0 left-0 right-0 h-1 cursor-row-resize hover:bg-primary/30 active:bg-primary/50 transition-colors z-10"
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ─────────────────────── MIDDLE_PART ──────────────────────────────── */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
@@ -977,7 +1225,7 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
         {/* Main screen — active block TV or idle */}
         <div className="flex-1 relative min-w-0 overflow-hidden">
           <AnimatePresence mode="wait">
-            {activeBlock ? (
+            {activeBlock && !miniPlayerActive ? (
               /* ── ACTIVE BLOCK: fills the main screen like a TV ── */
               <motion.div
                 key={activeBlock.id}
@@ -995,8 +1243,27 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
                   />
                   <p className="text-sm font-semibold text-foreground truncate flex-1">{activeBlock.title}</p>
                   <span className="text-[10px] text-muted-foreground/40 shrink-0 font-mono">streaming</span>
+                  <button
+                    onClick={() => setMiniPlayerActive(true)}
+                    title="Minimize to mini player"
+                    className="h-5 w-5 shrink-0 rounded flex items-center justify-center text-muted-foreground/40 hover:text-muted-foreground hover:bg-secondary transition-colors"
+                  >
+                    <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M19 14H5M19 10H5" />
+                    </svg>
+                  </button>
                 </div>
-                <BlockContentRenderer content={activeBlock.content} streamingText={streamingText} dot={dot} />
+                <div className="flex-1 min-h-0 flex flex-row overflow-hidden">
+                  <div className="flex-1 min-w-0 overflow-hidden">
+                    <BlockContentRenderer content={activeBlock.content} streamingText={streamingText} dot={dot} />
+                  </div>
+                  {activeBlock.content.some(c => c.kind === 'visual_hint') && (
+                    <BlockImagePanel
+                      imageUrl={activeBlock.imageUrl}
+                      blockTitle={activeBlock.title}
+                    />
+                  )}
+                </div>
               </motion.div>
             ) : segmentComplete ? (
               /* ── SEGMENT COMPLETE ── */
@@ -1118,8 +1385,54 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
       </div>
 
       {/* ─────────────────────── BOTTOM_PART ──────────────────────────────── */}
-      <div className="shrink-0 border-t border-border/50 bg-secondary/15">
-        {/* Notes cards — horizontal scroll row */}
+      <AnimatePresence initial={false}>
+        {bottomCollapsed ? (
+          /* Collapsed tab — click to restore */
+          <motion.button
+            key="bottom-collapsed-tab"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 20, opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={() => setBottomCollapsed(false)}
+            className="shrink-0 w-full flex items-center justify-center gap-1 bg-secondary/30 border-t border-border/40 text-muted-foreground/50 hover:bg-secondary/50 transition-colors cursor-pointer"
+          >
+            <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
+            </svg>
+            <span className="text-[8px] font-medium uppercase tracking-wider">Show Notes</span>
+          </motion.button>
+        ) : (
+          <motion.div
+            key="bottom-part"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: bottomPartHeight, opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={isBottomDragging ? { duration: 0 } : { duration: 0.25 }}
+            className="shrink-0 relative border-t border-border/50 bg-secondary/15 overflow-hidden"
+          >
+            {/* Resize handle at top edge */}
+            <div
+              onMouseDown={handleBottomDragStart}
+              className="absolute top-0 left-0 right-0 h-1 cursor-row-resize hover:bg-primary/30 active:bg-primary/50 transition-colors z-10"
+            />
+
+            <div className="h-full flex flex-col pt-1">
+              {/* Collapse button row */}
+              <div className="shrink-0 flex items-center justify-between px-3 pb-0.5">
+                <span className="text-[8px] font-bold uppercase tracking-wider text-muted-foreground/40">Notes</span>
+                <button
+                  onClick={() => setBottomCollapsed(true)}
+                  title="Collapse notes"
+                  className="h-4 w-4 rounded flex items-center justify-center text-muted-foreground/35 hover:text-muted-foreground hover:bg-secondary transition-colors"
+                >
+                  <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                  </svg>
+                </button>
+              </div>
+
+              {/* Notes cards — horizontal scroll row */}
         <AnimatePresence>
           {notes.length > 0 && (
             <motion.div
@@ -1127,9 +1440,9 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
               transition={{ duration: 0.28 }}
-              className="overflow-hidden"
+              className="overflow-hidden flex-1 min-h-0"
             >
-              <div className="flex gap-2.5 overflow-x-auto px-3 pt-2.5 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="flex gap-2.5 overflow-x-auto px-3 pt-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {notes.map((note) => (
                   <motion.div
                     key={note.id}
@@ -1157,8 +1470,8 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
           )}
         </AnimatePresence>
 
-        {/* Note input row */}
-        <div className="flex items-center gap-2 px-3 py-1.5">
+              {/* Note input row */}
+              <div className="shrink-0 flex items-center gap-2 px-3 py-1.5">
           <input
             ref={noteInputRef}
             type="text"
@@ -1181,8 +1494,11 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
               </motion.button>
             )}
           </AnimatePresence>
-        </div>
-      </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ─────────────────────── BLOCK NAVIGATION OVERLAY ─────────────────── */}
       {/* Slides in when user clicks the grid icon in TOP_PART.
@@ -1352,6 +1668,49 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
               </div>
             </motion.div>
           </>
+        )}
+      </AnimatePresence>
+
+      {/* ─────────────────────── MINI PLAYER ──────────────────────────────── */}
+      <AnimatePresence>
+        {miniPlayerActive && activeBlock && (
+          <motion.div
+            key="mini-player"
+            initial={{ opacity: 0, y: 40, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 40, scale: 0.9 }}
+            transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed bottom-4 left-4 z-50 w-[340px] max-h-[200px] rounded-xl border-2 border-primary/20 bg-card shadow-2xl overflow-hidden flex flex-col"
+          >
+            <div className="shrink-0 px-3 py-1.5 border-b border-border/40 bg-secondary/30 flex items-center gap-2">
+              <motion.div
+                animate={{ opacity: [1, 0.3, 1] }}
+                transition={{ duration: 1.5, repeat: Infinity }}
+                className={cn("h-1.5 w-1.5 rounded-full shrink-0", dot)}
+              />
+              <p className="text-[11px] font-semibold text-foreground truncate flex-1">{activeBlock.title}</p>
+              <button
+                onClick={() => setMiniPlayerActive(false)}
+                title="Expand back to full size"
+                className="h-5 w-5 shrink-0 rounded flex items-center justify-center text-muted-foreground/40 hover:text-muted-foreground hover:bg-secondary transition-colors"
+              >
+                <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 14h6m0 0v6m0-6L3 21M20 10h-6m0 0V4m0 6l7-7" />
+                </svg>
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-1.5">
+              {activeBlock.content.map((c, i) => {
+                if (c.kind === "text") return <p key={i} className="text-[10px] text-foreground/70 leading-snug">{c.value}</p>;
+                if (c.kind === "section") return <p key={i} className="text-[10px] font-semibold text-foreground/60">{c.heading}</p>;
+                if (c.kind === "visual_hint") return <p key={i} className="text-[10px] text-amber-700 dark:text-amber-300 italic">💡 {c.text}</p>;
+                return null;
+              })}
+              {streamingText && (
+                <p className="text-[10px] text-foreground/60 leading-snug">{streamingText}<motion.span animate={{ opacity: [1, 0] }} transition={{ duration: 0.5, repeat: Infinity }} className="text-primary">▊</motion.span></p>
+              )}
+            </div>
+          </motion.div>
         )}
       </AnimatePresence>
     </div>

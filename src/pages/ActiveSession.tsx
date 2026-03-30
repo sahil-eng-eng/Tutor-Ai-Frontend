@@ -247,6 +247,7 @@ export default function ActiveSession() {
       { id: `seg-${Date.now()}-${Math.random().toString(36).slice(2)}`, title: snapshotTitle, blocks: snapshotBlocks },
     ]);
     setSegmentComplete(false);
+    setElapsed(0);
     setCurrentSegmentOrder((prev) => {
       const next = prev + 1;
       return next <= segmentsLengthRef.current ? next : prev;
@@ -261,10 +262,10 @@ export default function ActiveSession() {
 
   // â”€â”€ Timer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   useEffect(() => {
-    if (isPaused || handRaised || sessionEnded) return;
+    if (isPaused || handRaised || sessionEnded || segmentComplete) return;
     const timer = setInterval(() => setElapsed((e) => e + 1), 1000);
     return () => clearInterval(timer);
-  }, [isPaused, handRaised, sessionEnded]);
+  }, [isPaused, handRaised, sessionEnded, segmentComplete]);
 
   // â”€â”€ Inactivity tracker â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const lastInteractionRef = useRef(0);
@@ -465,6 +466,7 @@ export default function ActiveSession() {
       case "visual_hint": {
         const hintText = ev.text;
         const hintReadable = ev.readable_text || hintText;
+        const hintImageUrl = ev.image_url || null;
         // Stream readable_text word-by-word, then render the visual hint card
         audioQueue.enqueueText(
           hintReadable,
@@ -479,7 +481,9 @@ export default function ActiveSession() {
                     ...prev,
                     activeBlock: {
                       ...prev.activeBlock,
-                      content: [...prev.activeBlock.content, { kind: "visual_hint", text: hintText }],
+                      content: [...prev.activeBlock.content, { kind: "visual_hint", text: hintText, image_url: hintImageUrl }],
+                      // Store image on the block itself for the right-side panel
+                      imageUrl: hintImageUrl || prev.activeBlock.imageUrl,
                     },
                   }
             );
@@ -489,6 +493,28 @@ export default function ActiveSession() {
             ]);
           },
         );
+        break;
+      }
+      case "image_ready": {
+        // Late-arriving image — update both activeBlock and completedBlocks
+        const imgBlockId = ev.blockId;
+        const imgUrl = ev.image_url;
+        audioQueue.enqueueCallback(() => {
+          setBlockState((prev) => {
+            // Check if it's the active block
+            if (prev.activeBlock && prev.activeBlock.id === imgBlockId) {
+              return {
+                ...prev,
+                activeBlock: { ...prev.activeBlock, imageUrl: imgUrl },
+              };
+            }
+            // Check completed blocks
+            const updated = prev.completedBlocks.map((blk) =>
+              blk.id === imgBlockId ? { ...blk, imageUrl: imgUrl } : blk
+            );
+            return { ...prev, completedBlocks: updated };
+          });
+        });
         break;
       }
       case "list_start":

@@ -110,6 +110,15 @@ export type SSEVisualHintEvent = {
   type: "visual_hint";
   text: string;
   readable_text?: string;
+  image_url?: string | null;
+  chunk?: number;
+};
+
+export type SSEImageReadyEvent = {
+  type: "image_ready";
+  blockId: string;
+  visualHintIndex?: number;
+  image_url: string;
   chunk?: number;
 };
 
@@ -153,7 +162,8 @@ export type SSEEvent =
   | SSEListStartEvent
   | SSEListItemEvent
   | SSEListEndEvent
-  | SSEQuestionEvent;
+  | SSEQuestionEvent
+  | SSEImageReadyEvent;
 
 // ── ELEVENLABS VOICE TYPES ────────────────────────────────────
 
@@ -195,7 +205,7 @@ export type ActiveWhiteboardItem = {
 
 export type BlockContentItem =
   | { kind: "section"; heading: string }
-  | { kind: "visual_hint"; text: string }
+  | { kind: "visual_hint"; text: string; image_url?: string | null }
   | { kind: "text"; value: string }
   | { kind: "list_start" }
   | { kind: "list_item"; value: string }
@@ -208,6 +218,8 @@ export type StreamBlock = {
   content: BlockContentItem[];
   references?: string[];
   next?: string[];
+  /** URL of the generated educational image for this block (from visual_hint) */
+  imageUrl?: string | null;
 };
 
 export type NoteItem = {
