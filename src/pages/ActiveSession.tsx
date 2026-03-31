@@ -1962,8 +1962,8 @@ export default function ActiveSession() {
         </AnimatePresence>
 
         {/* Canvas */}
-        <div className="flex-1 flex flex-col relative min-w-0">
-          <div className="flex-1 flex items-center justify-center p-2 h-[-webkit-fill-available]">
+        <div className="flex-1 flex flex-col relative min-w-0 overflow-hidden">
+          <div className="flex-1 flex items-center justify-center p-2 min-h-0">
             <motion.div
               layout
               className="w-full h-full rounded-sm bg-card border border-border overflow-hidden relative"
@@ -1995,12 +1995,12 @@ export default function ActiveSession() {
           </div>
 
           {/* Segment Timeline */}
-          <div className="px-2 pb-1">
+          <div className="px-2 pb-1 shrink-0">
             {renderTimeline()}
           </div>
 
           {/* Bottom Controls */}
-          <div className="px-2 pb-2">
+          <div className="px-2 pb-2 shrink-0">
             {renderControls()}
           </div>
         </div>

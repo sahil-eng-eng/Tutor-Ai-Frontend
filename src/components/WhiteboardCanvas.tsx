@@ -1254,7 +1254,7 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
                   </button>
                 </div>
                 <div className="flex-1 min-h-0 flex flex-row overflow-hidden">
-                  <div className="flex-1 min-w-0 overflow-hidden">
+                  <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
                     <BlockContentRenderer content={activeBlock.content} streamingText={streamingText} dot={dot} />
                   </div>
                   {activeBlock.content.some(c => c.kind === 'visual_hint') && (
