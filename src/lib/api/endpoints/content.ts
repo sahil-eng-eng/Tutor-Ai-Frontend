@@ -47,6 +47,21 @@ export const contentApi = {
         `/sessions/${sessionId}/content/whiteboard/timeline`
       )
       .then((r) => r.data),
+
+  consolidateSegmentNotes: (
+    sessionId: string,
+    data: {
+      segment_order: number;
+      segment_title?: string;
+      notes: { title?: string; text: string; type: string; block_title?: string }[];
+    },
+  ) =>
+    axiosInstance
+      .post<ApiResponse<{ segment_order: number; persisted: boolean }>>(
+        `/content/${sessionId}/notes/segment`,
+        data,
+      )
+      .then((r) => r.data),
 };
 
 // ── REACT QUERY HOOKS ───────────────────────────────────────

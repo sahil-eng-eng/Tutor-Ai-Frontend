@@ -224,6 +224,18 @@ export type StreamBlock = {
 
 export type NoteItem = {
   id: string;
+  /** Note title (user-provided or auto-generated from block title) */
+  title?: string;
   text: string;
   type: "user" | "ai";
+  /** Block this note belongs to (set during streaming) */
+  blockId?: string;
+  blockTitle?: string;
+  /** Segment this note belongs to (set after segment merge) */
+  segmentOrder?: number;
+  segmentTitle?: string;
+  /** True for merged segment-level notes after segment_end */
+  isSegmentNote?: boolean;
+  /** Creation timestamp (ISO string) */
+  createdAt?: string;
 };

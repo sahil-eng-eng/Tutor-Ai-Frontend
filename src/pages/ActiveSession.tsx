@@ -49,6 +49,7 @@ import {
   useHandRaiseMutation,
   interactionsApi,
 } from "@/lib/api/endpoints/interactions";
+import { contentApi } from "@/lib/api/endpoints/content";
 import { useSessionWebSocket } from "@/hooks/useSessionWebSocket";
 import { useAudioQueue, stripTTSMarkup } from "@/hooks/useAudioQueue";
 import { ROUTES, STORAGE_KEYS, INACTIVITY_THRESHOLD_SECONDS, INACTIVITY_CHECK_INTERVAL_MS } from "@/lib/constants";
@@ -122,6 +123,10 @@ export default function ActiveSession() {
   }>({ activeBlock: null, completedBlocks: [] });
   const [userNotes, setUserNotes] = useState<NoteItem[]>([]);
   const [aiNotes, setAiNotes] = useState<NoteItem[]>([]);
+  const userNotesRef = useRef<NoteItem[]>([]);
+  const aiNotesRef = useRef<NoteItem[]>([]);
+  useEffect(() => { userNotesRef.current = userNotes; }, [userNotes]);
+  useEffect(() => { aiNotesRef.current = aiNotes; }, [aiNotes]);
   const [completedSegments, setCompletedSegments] = useState<
     { id: string; title: string; blocks: StreamBlock[] }[]
   >([]);
@@ -232,27 +237,115 @@ export default function ActiveSession() {
     recordActivityMutation.mutate({ activity_type: activityType, timestamp_in_session_seconds: elapsed });
   }, [sessionId, elapsed]);
 
-  const handleAddNote = useCallback((text: string) => {
+  const handleAddNote = useCallback((text: string, title?: string) => {
+    const currentBlock = blockStateRef.current.activeBlock;
     setUserNotes((prev) => [
       ...prev,
-      { id: `note-${Date.now()}-${Math.random().toString(36).slice(2)}`, text, type: "user" },
+      {
+        id: `note-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        title: title || undefined,
+        text,
+        type: "user",
+        blockId: currentBlock?.id,
+        blockTitle: currentBlock?.title,
+        createdAt: new Date().toISOString(),
+      },
     ]);
   }, []);
 
   const handleContinue = useCallback(() => {
     const snapshotTitle = segmentTitleRef.current;
     const snapshotBlocks = blockStateRef.current.completedBlocks;
+    const segOrder = currentSegmentOrder;
+
     setCompletedSegments((prev) => [
       ...prev,
       { id: `seg-${Date.now()}-${Math.random().toString(36).slice(2)}`, title: snapshotTitle, blocks: snapshotBlocks },
     ]);
+
+    // Merge current block-level notes into a single structured segment note per type
+    const blockIds = new Set(snapshotBlocks.map((b) => b.id));
+
+    const buildSegmentMarkdown = (segNotes: NoteItem[]): string => {
+      // Group notes by blockId
+      const groups = new Map<string | undefined, NoteItem[]>();
+      for (const n of segNotes) {
+        const key = n.blockId || "__ungrouped__";
+        const arr = groups.get(key) || [];
+        arr.push(n);
+        groups.set(key, arr);
+      }
+      const parts: string[] = [];
+      for (const [, gNotes] of groups) {
+        const blockTitle = gNotes[0]?.blockTitle;
+        if (blockTitle) parts.push(`## ${blockTitle}`);
+        for (const n of gNotes) {
+          if (n.title) parts.push(`### ${n.title}`);
+          parts.push(n.text);
+          parts.push("");
+        }
+      }
+      return parts.join("\n").trim();
+    };
+
+    setUserNotes((prev) => {
+      const segNotes = prev.filter((n) => n.blockId && blockIds.has(n.blockId));
+      const otherNotes = prev.filter((n) => !n.blockId || !blockIds.has(n.blockId));
+      if (segNotes.length === 0) return prev;
+      const merged: NoteItem = {
+        id: `seg-note-user-${Date.now()}`,
+        title: `Segment ${segOrder} — ${snapshotTitle}`,
+        text: buildSegmentMarkdown(segNotes),
+        type: "user",
+        segmentOrder: segOrder,
+        segmentTitle: snapshotTitle,
+        isSegmentNote: true,
+        createdAt: new Date().toISOString(),
+      };
+      return [...otherNotes, merged];
+    });
+    setAiNotes((prev) => {
+      const segNotes = prev.filter((n) => n.blockId && blockIds.has(n.blockId));
+      const otherNotes = prev.filter((n) => !n.blockId || !blockIds.has(n.blockId));
+      if (segNotes.length === 0) return prev;
+      const merged: NoteItem = {
+        id: `seg-note-ai-${Date.now()}`,
+        title: `Segment ${segOrder} — ${snapshotTitle}`,
+        text: buildSegmentMarkdown(segNotes),
+        type: "ai",
+        segmentOrder: segOrder,
+        segmentTitle: snapshotTitle,
+        isSegmentNote: true,
+        createdAt: new Date().toISOString(),
+      };
+      return [...otherNotes, merged];
+    });
+
+    // Persist segment notes to backend (fire-and-forget)
+    if (sessionId) {
+      const allSegNotes = [...userNotesRef.current, ...aiNotesRef.current]
+        .filter((n) => n.blockId && blockIds.has(n.blockId));
+      if (allSegNotes.length > 0) {
+        contentApi.consolidateSegmentNotes(sessionId, {
+          segment_order: segOrder,
+          segment_title: snapshotTitle,
+          notes: allSegNotes.map((n) => ({
+            title: n.title,
+            text: n.text,
+            type: n.type,
+            block_title: n.blockTitle,
+          })),
+        }).catch(() => { /* non-fatal */ });
+      }
+    }
+
     setSegmentComplete(false);
     setElapsed(0);
     setCurrentSegmentOrder((prev) => {
       const next = prev + 1;
       return next <= segmentsLengthRef.current ? next : prev;
     });
-  }, []);
+  }, [currentSegmentOrder, sessionId]);
 
   // â”€â”€ On mount: start session â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   useEffect(() => {
@@ -465,55 +558,72 @@ export default function ActiveSession() {
       }
       case "visual_hint": {
         const hintText = ev.text;
-        const hintReadable = ev.readable_text || hintText;
         const hintImageUrl = ev.image_url || null;
-        // Stream readable_text word-by-word, then render the visual hint card
-        audioQueue.enqueueText(
-          hintReadable,
-          (cleanText) => setStreamingText(cleanText),
-          () => {
-            playbackIndexRef.current = idx + 1;
-            setStreamingText("");
-            setBlockState((prev) =>
-              !prev.activeBlock
-                ? prev
-                : {
-                    ...prev,
-                    activeBlock: {
-                      ...prev.activeBlock,
-                      content: [...prev.activeBlock.content, { kind: "visual_hint", text: hintText, image_url: hintImageUrl }],
-                      // Store image on the block itself for the right-side panel
-                      imageUrl: hintImageUrl || prev.activeBlock.imageUrl,
-                    },
-                  }
-            );
-            setAiNotes((prev) => [
-              ...prev,
-              { id: `ai-${Date.now()}-${Math.random().toString(36).slice(2)}`, text: hintText, type: "ai" },
-            ]);
-          },
-        );
+        // Do NOT speak visual_hint text via TTS — it's an image generation prompt,
+        // not teaching content. Just render the visual hint card silently.
+        audioQueue.enqueueCallback(() => {
+          playbackIndexRef.current = idx + 1;
+          setStreamingText("");
+          const currentBlock = blockStateRef.current.activeBlock;
+          setBlockState((prev) =>
+            !prev.activeBlock
+              ? prev
+              : {
+                  ...prev,
+                  activeBlock: {
+                    ...prev.activeBlock,
+                    content: [...prev.activeBlock.content, { kind: "visual_hint", text: hintText, image_url: hintImageUrl }],
+                    // Store image on the block itself for the right-side panel
+                    imageUrl: hintImageUrl || prev.activeBlock.imageUrl,
+                  },
+                }
+          );
+          setAiNotes((prev) => [
+            ...prev,
+            {
+              id: `ai-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+              title: `Visual: ${currentBlock?.title || "Diagram"}`,
+              text: hintText,
+              type: "ai",
+              blockId: currentBlock?.id,
+              blockTitle: currentBlock?.title,
+              createdAt: new Date().toISOString(),
+            },
+          ]);
+        });
         break;
       }
       case "image_ready": {
-        // Late-arriving image — update both activeBlock and completedBlocks
+        // Late-arriving image — update IMMEDIATELY (don't queue behind TTS).
+        // This ensures the shimmer placeholder is replaced with the actual image
+        // as soon as the backend delivers it, regardless of audio playback state.
         const imgBlockId = ev.blockId;
         const imgUrl = ev.image_url;
-        audioQueue.enqueueCallback(() => {
-          setBlockState((prev) => {
-            // Check if it's the active block
-            if (prev.activeBlock && prev.activeBlock.id === imgBlockId) {
-              return {
-                ...prev,
-                activeBlock: { ...prev.activeBlock, imageUrl: imgUrl },
-              };
-            }
-            // Check completed blocks
-            const updated = prev.completedBlocks.map((blk) =>
-              blk.id === imgBlockId ? { ...blk, imageUrl: imgUrl } : blk
+        setBlockState((prev) => {
+          const patchContent = (content: StreamBlock["content"]) =>
+            content.map((c) =>
+              c.kind === "visual_hint" && !c.image_url
+                ? { ...c, image_url: imgUrl }
+                : c
             );
-            return { ...prev, completedBlocks: updated };
-          });
+          // Check if it's the active block
+          if (prev.activeBlock && prev.activeBlock.id === imgBlockId) {
+            return {
+              ...prev,
+              activeBlock: {
+                ...prev.activeBlock,
+                imageUrl: imgUrl,
+                content: patchContent(prev.activeBlock.content),
+              },
+            };
+          }
+          // Check completed blocks
+          const updated = prev.completedBlocks.map((blk) =>
+            blk.id === imgBlockId
+              ? { ...blk, imageUrl: imgUrl, content: patchContent(blk.content) }
+              : blk
+          );
+          return { ...prev, completedBlocks: updated };
         });
         break;
       }

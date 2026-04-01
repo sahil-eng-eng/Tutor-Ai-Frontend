@@ -73,6 +73,72 @@ function AnimatedText({ text }: { text: string }) {
   );
 }
 
+// ── Simple markdown renderer — handles **bold**, *italic*, `code`, headings, lists ──
+
+function SimpleMarkdown({ text, className }: { text: string; className?: string }) {
+  const lines = text.split("\n");
+  const elements: React.ReactNode[] = [];
+
+  function renderInline(line: string, key: string): React.ReactNode {
+    // Split by bold, italic, code spans
+    const parts: React.ReactNode[] = [];
+    const regex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    let pIdx = 0;
+    while ((match = regex.exec(line)) !== null) {
+      if (match.index > lastIndex) {
+        parts.push(<span key={`${key}-${pIdx++}`}>{line.slice(lastIndex, match.index)}</span>);
+      }
+      const m = match[0];
+      if (m.startsWith("**")) {
+        parts.push(<strong key={`${key}-${pIdx++}`} className="font-semibold">{m.slice(2, -2)}</strong>);
+      } else if (m.startsWith("`")) {
+        parts.push(<code key={`${key}-${pIdx++}`} className="bg-secondary/60 px-1 py-0.5 rounded text-[10px] font-mono">{m.slice(1, -1)}</code>);
+      } else if (m.startsWith("*")) {
+        parts.push(<em key={`${key}-${pIdx++}`} className="italic">{m.slice(1, -1)}</em>);
+      }
+      lastIndex = match.index + m.length;
+    }
+    if (lastIndex < line.length) {
+      parts.push(<span key={`${key}-${pIdx}`}>{line.slice(lastIndex)}</span>);
+    }
+    return parts.length > 0 ? <>{parts}</> : line;
+  }
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith("### ")) {
+      elements.push(<p key={i} className="text-[11px] font-semibold text-foreground/80 mt-1.5 mb-0.5">{renderInline(line.slice(4), `h3-${i}`)}</p>);
+    } else if (line.startsWith("## ")) {
+      elements.push(<p key={i} className="text-[12px] font-bold text-foreground/85 mt-2 mb-0.5">{renderInline(line.slice(3), `h2-${i}`)}</p>);
+    } else if (line.startsWith("# ")) {
+      elements.push(<p key={i} className="text-[13px] font-bold text-foreground mt-2 mb-1">{renderInline(line.slice(2), `h1-${i}`)}</p>);
+    } else if (line.startsWith("- ") || line.startsWith("* ")) {
+      elements.push(
+        <div key={i} className="flex gap-1.5 ml-2">
+          <span className="text-muted-foreground/50 shrink-0">•</span>
+          <span>{renderInline(line.slice(2), `li-${i}`)}</span>
+        </div>
+      );
+    } else if (line.trim() === "") {
+      elements.push(<div key={i} className="h-1" />);
+    } else {
+      elements.push(<p key={i}>{renderInline(line, `p-${i}`)}</p>);
+    }
+  }
+
+  return <div className={cn("text-[11px] text-foreground/75 leading-snug space-y-0.5", className)}>{elements}</div>;
+}
+
+// ── Time formatter ────────────────────────────────────────────────────
+
+function formatNoteTime(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
 // ── Render node builder — groups list_item entries between markers ─────────
 
 type RenderNode =
@@ -214,7 +280,7 @@ function QuestionCard({
 
 // ── Image lightbox overlay ────────────────────────────────────────────────
 
-function ImageLightbox({ src, onClose }: { src: string; onClose: () => void }) {
+function ImageLightbox({ src, alt, onClose }: { src: string; alt?: string; onClose: () => void }) {
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -224,16 +290,23 @@ function ImageLightbox({ src, onClose }: { src: string; onClose: () => void }) {
       className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm"
       onClick={onClose}
     >
-      <motion.img
+      <motion.div
         initial={{ scale: 0.85, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         exit={{ scale: 0.85, opacity: 0 }}
         transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-        src={src}
-        alt="Educational diagram"
-        className="max-w-[90vw] max-h-[85vh] object-contain rounded-xl shadow-2xl"
+        className="relative max-w-[90vw] max-h-[85vh] flex flex-col items-center"
         onClick={(e) => e.stopPropagation()}
-      />
+      >
+        <img
+          src={src}
+          alt={alt || "Educational diagram"}
+          className="max-w-full max-h-[85vh] object-contain rounded-xl shadow-2xl"
+        />
+        {alt && (
+          <p className="mt-2 text-xs text-white/70 text-center max-w-md leading-snug">{alt}</p>
+        )}
+      </motion.div>
       <button
         onClick={onClose}
         className="absolute top-4 right-4 h-8 w-8 rounded-full bg-white/10 text-white flex items-center justify-center hover:bg-white/20 transition-colors"
@@ -243,6 +316,125 @@ function ImageLightbox({ src, onClose }: { src: string; onClose: () => void }) {
         </svg>
       </button>
     </motion.div>
+  );
+}
+
+// ── Image carousel for multiple images in a block ─────────────────────────
+
+function ImageCarousel({
+  images,
+}: {
+  images: { url: string; alt: string }[];
+}) {
+  const [current, setCurrent] = useState(0);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+
+  if (images.length === 0) return null;
+
+  if (images.length === 1) {
+    const img = images[0];
+    return (
+      <>
+        <motion.div
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="relative rounded-lg overflow-hidden border border-border/40 bg-secondary/20 cursor-pointer group"
+          onClick={() => setLightboxIdx(0)}
+        >
+          <img
+            src={img.url}
+            alt={img.alt}
+            className="w-full max-h-[280px] object-contain"
+          />
+          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors flex items-center justify-center">
+            <div className="opacity-0 group-hover:opacity-100 transition-opacity bg-black/50 rounded-full p-2">
+              <svg className="h-4 w-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7" />
+              </svg>
+            </div>
+          </div>
+        </motion.div>
+        <AnimatePresence>
+          {lightboxIdx !== null && (
+            <ImageLightbox src={img.url} alt={img.alt} onClose={() => setLightboxIdx(null)} />
+          )}
+        </AnimatePresence>
+      </>
+    );
+  }
+
+  // Multiple images — carousel with dots
+  return (
+    <>
+      <motion.div
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="relative rounded-lg overflow-hidden border border-border/40 bg-secondary/20"
+      >
+        <div className="relative cursor-pointer group" onClick={() => setLightboxIdx(current)}>
+          <AnimatePresence mode="wait">
+            <motion.img
+              key={current}
+              initial={{ opacity: 0, x: 20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -20 }}
+              transition={{ duration: 0.25 }}
+              src={images[current].url}
+              alt={images[current].alt}
+              className="w-full max-h-[280px] object-contain"
+            />
+          </AnimatePresence>
+          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors flex items-center justify-center">
+            <div className="opacity-0 group-hover:opacity-100 transition-opacity bg-black/50 rounded-full p-2">
+              <svg className="h-4 w-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7" />
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        {/* Navigation arrows */}
+        <button
+          onClick={(e) => { e.stopPropagation(); setCurrent((c) => (c - 1 + images.length) % images.length); }}
+          className="absolute left-1.5 top-1/2 -translate-y-1/2 h-6 w-6 rounded-full bg-black/40 text-white flex items-center justify-center hover:bg-black/60 transition-colors"
+        >
+          <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <button
+          onClick={(e) => { e.stopPropagation(); setCurrent((c) => (c + 1) % images.length); }}
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 h-6 w-6 rounded-full bg-black/40 text-white flex items-center justify-center hover:bg-black/60 transition-colors"
+        >
+          <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
+
+        {/* Dots indicator */}
+        <div className="absolute bottom-2 inset-x-0 flex items-center justify-center gap-1.5">
+          {images.map((_, i) => (
+            <button
+              key={i}
+              onClick={(e) => { e.stopPropagation(); setCurrent(i); }}
+              className={cn(
+                "h-1.5 w-1.5 rounded-full transition-all",
+                i === current ? "bg-white w-3" : "bg-white/50 hover:bg-white/70",
+              )}
+            />
+          ))}
+        </div>
+      </motion.div>
+      <AnimatePresence>
+        {lightboxIdx !== null && (
+          <ImageLightbox
+            src={images[lightboxIdx].url}
+            alt={images[lightboxIdx].alt}
+            onClose={() => setLightboxIdx(null)}
+          />
+        )}
+      </AnimatePresence>
+    </>
   );
 }
 
@@ -359,13 +551,20 @@ function BlockContentRenderer({
               key={i}
               initial={{ opacity: 0, y: 6, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              className="rounded-xl border border-amber-400/40 bg-amber-50 dark:bg-amber-950/40 overflow-hidden shadow-sm"
+              className="rounded-lg overflow-hidden"
             >
-              <div className="flex items-center gap-2 px-3.5 py-1.5 border-b border-amber-400/25 bg-amber-100/60 dark:bg-amber-900/25">
-                <span className="text-sm">💡</span>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Visual Hint</span>
-              </div>
-              <p className="text-[13px] text-amber-800 dark:text-amber-200 leading-relaxed px-3.5 py-3">{node.text}</p>
+              {node.image_url ? (
+                <ImageCarousel images={[{ url: node.image_url, alt: node.text }]} />
+              ) : (
+                <div className="flex flex-col items-center gap-2 py-3">
+                  <motion.div
+                    animate={{ opacity: [0.3, 0.6, 0.3] }}
+                    transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
+                    className="w-full aspect-[16/9] max-h-[200px] rounded-lg bg-gradient-to-br from-primary/8 via-secondary/30 to-primary/5 border border-border/30"
+                  />
+                  <span className="text-[9px] text-muted-foreground/40 font-medium">Generating diagram...</span>
+                </div>
+              )}
             </motion.div>
           );
         }
@@ -473,15 +672,12 @@ function CompletedBlockAccordion({ block, index }: { block: StreamBlock; index: 
                 if (node.kind === "section") return <p key={i} className="text-[11px] font-semibold text-foreground/70 pt-0.5">{node.heading}</p>;
                 if (node.kind === "visual_hint") {
                   return (
-                    <div key={i} className="rounded-lg border border-amber-400/30 bg-amber-50 dark:bg-amber-950/30 overflow-hidden">
-                      <div className="flex items-center gap-1.5 px-2.5 py-1 border-b border-amber-400/20 bg-amber-100/50 dark:bg-amber-900/20">
-                        <span className="text-xs">💡</span>
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Visual Hint</span>
-                      </div>
-                      <p className="text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed px-2.5 py-2">{node.text}</p>
-                      {node.image_url && (
-                        <div className="px-2.5 pb-2">
-                          <img src={node.image_url} alt="Diagram" className="w-full max-h-36 object-contain rounded-md border border-amber-300/30" />
+                    <div key={i} className="rounded-lg overflow-hidden">
+                      {node.image_url ? (
+                        <img src={node.image_url} alt={node.text} className="w-full max-h-36 object-contain rounded-md border border-border/30" />
+                      ) : (
+                        <div className="rounded border border-amber-400/30 bg-amber-50 dark:bg-amber-950/30 overflow-hidden">
+                          <p className="text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed px-2.5 py-2">{node.text}</p>
                         </div>
                       )}
                     </div>
@@ -833,9 +1029,14 @@ function BlockReferenceTree({ blocks }: { blocks: StreamBlock[] }) {
                     if (node.kind === "section") return <p key={ni} className="text-[10px] font-semibold text-foreground/70">{node.heading}</p>;
                     if (node.kind === "visual_hint") {
                       return (
-                        <div key={ni} className="rounded border border-amber-400/30 bg-amber-50 dark:bg-amber-950/30 p-2">
-                          <p className="text-[10px] text-amber-800 dark:text-amber-200 leading-snug">{node.text}</p>
-                          {node.image_url && <img src={node.image_url} alt="Diagram" className="mt-1 w-full max-h-24 object-contain rounded" />}
+                        <div key={ni} className="rounded overflow-hidden">
+                          {node.image_url ? (
+                            <img src={node.image_url} alt={node.text} className="w-full max-h-24 object-contain rounded" />
+                          ) : (
+                            <div className="rounded border border-amber-400/30 bg-amber-50 dark:bg-amber-950/30 p-2">
+                              <p className="text-[10px] text-amber-800 dark:text-amber-200 leading-snug">{node.text}</p>
+                            </div>
+                          )}
                         </div>
                       );
                     }
@@ -891,7 +1092,7 @@ type WhiteboardCanvasProps = {
   /** User-written and AI-generated notes for the bottom panel */
   notes?: NoteItem[];
   /** Called when the user confirms a new note */
-  onAddNote?: (text: string) => void;
+  onAddNote?: (text: string, title?: string) => void;
   /** Called when the block-nav overlay opens (signals parent to pause) */
   onPauseRequest?: () => void;
   /** True once segment_end TTS drains — shows the Continue prompt */
@@ -925,6 +1126,12 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
   const [noteInput, setNoteInput] = useState("");
   const [completedSegDetailIdx, setCompletedSegDetailIdx] = useState<number | null>(null);
   const noteInputRef = useRef<HTMLInputElement>(null);
+
+  // Note detail & editor modals
+  const [detailNote, setDetailNote] = useState<NoteItem | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorTitle, setEditorTitle] = useState("");
+  const [editorBody, setEditorBody] = useState("");
 
   // ── Resizable left sidebar ───────────────────────────────────────────
   const [sidebarWidth, setSidebarWidth] = useState(208);
@@ -1009,6 +1216,15 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
     onAddNote(text);
     setNoteInput("");
   }, [noteInput, onAddNote]);
+
+  const handleEditorSave = useCallback(() => {
+    const body = editorBody.trim();
+    if (!body || !onAddNote) return;
+    onAddNote(body, editorTitle.trim() || undefined);
+    setEditorOpen(false);
+    setEditorTitle("");
+    setEditorBody("");
+  }, [editorBody, editorTitle, onAddNote]);
 
   const handleBlockNavOpen = useCallback(() => {
     setBlockNavOpen(true);
@@ -1223,7 +1439,7 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
         </AnimatePresence>
 
         {/* Main screen — active block TV or idle */}
-        <div className="flex-1 relative min-w-0 overflow-hidden">
+        <div className="flex-1 relative min-w-0 overflow-y-auto">
           <AnimatePresence mode="wait">
             {activeBlock && !miniPlayerActive ? (
               /* ── ACTIVE BLOCK: fills the main screen like a TV ── */
@@ -1253,16 +1469,8 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
                     </svg>
                   </button>
                 </div>
-                <div className="flex-1 min-h-0 flex flex-row overflow-hidden">
-                  <div className="flex-1 min-w-0 overflow-hidden">
+                <div className="flex-1 min-h-0 overflow-y-auto">
                     <BlockContentRenderer content={activeBlock.content} streamingText={streamingText} dot={dot} />
-                  </div>
-                  {activeBlock.content.some(c => c.kind === 'visual_hint') && (
-                    <BlockImagePanel
-                      imageUrl={activeBlock.imageUrl}
-                      blockTitle={activeBlock.title}
-                    />
-                  )}
                 </div>
               </motion.div>
             ) : segmentComplete ? (
@@ -1418,9 +1626,14 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
             />
 
             <div className="h-full flex flex-col pt-1">
-              {/* Collapse button row */}
+              {/* Header row with collapse + count */}
               <div className="shrink-0 flex items-center justify-between px-3 pb-0.5">
-                <span className="text-[8px] font-bold uppercase tracking-wider text-muted-foreground/40">Notes</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[8px] font-bold uppercase tracking-wider text-muted-foreground/40">Notes</span>
+                  {notes.length > 0 && (
+                    <span className="text-[8px] text-muted-foreground/30 font-medium">{notes.length}</span>
+                  )}
+                </div>
                 <button
                   onClick={() => setBottomCollapsed(true)}
                   title="Collapse notes"
@@ -1432,71 +1645,329 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
                 </button>
               </div>
 
-              {/* Notes cards — horizontal scroll row */}
-        <AnimatePresence>
-          {notes.length > 0 && (
-            <motion.div
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: "auto", opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.28 }}
-              className="overflow-hidden flex-1 min-h-0"
-            >
-              <div className="flex gap-2.5 overflow-x-auto px-3 pt-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {notes.map((note) => (
+              {/* Notes cards — grouped by block, clickable for detail */}
+              <AnimatePresence>
+                {notes.length > 0 && (
                   <motion.div
-                    key={note.id}
-                    initial={{ opacity: 0, scale: 0.9, x: 8 }}
-                    animate={{ opacity: 1, scale: 1, x: 0 }}
-                    transition={{ duration: 0.25 }}
-                    className={cn(
-                      "shrink-0 rounded-xl border px-3 py-2.5 max-w-[176px] min-w-[120px]",
-                      note.type === "user" ? "border-primary/20 bg-primary/5" : "border-amber-500/20 bg-amber-500/5",
-                    )}
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: "auto", opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.28 }}
+                    className="overflow-hidden flex-1 min-h-0"
                   >
-                    <div className="flex items-center gap-1 mb-1">
-                      <span className={cn(
-                        "text-[8px] font-bold uppercase tracking-wider",
-                        note.type === "user" ? "text-primary/60" : "text-amber-600/60 dark:text-amber-400/60",
-                      )}>
-                        {note.type === "user" ? "My Note" : "AI Note"}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-foreground/75 leading-snug line-clamp-3">{note.text}</p>
-                  </motion.div>
-                ))}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+                    <div className="overflow-x-auto px-3 pt-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                      {/* Segment notes (merged, completed) */}
+                      {notes.filter((n) => n.isSegmentNote).length > 0 && (
+                        <div className="mb-2 space-y-1.5">
+                          {notes.filter((n) => n.isSegmentNote).map((note) => (
+                            <motion.button
+                              key={note.id}
+                              initial={{ opacity: 0, scale: 0.95 }}
+                              animate={{ opacity: 1, scale: 1 }}
+                              onClick={() => setDetailNote(note)}
+                              className={cn(
+                                "w-full text-left rounded-lg border px-3 py-2 cursor-pointer hover:shadow-sm transition-shadow",
+                                note.type === "user"
+                                  ? "border-emerald-500/25 bg-emerald-500/5 hover:border-emerald-500/40"
+                                  : "border-violet-500/25 bg-violet-500/5 hover:border-violet-500/40",
+                              )}
+                            >
+                              <div className="flex items-center gap-1.5 mb-1">
+                                <div className={cn(
+                                  "h-3 w-3 rounded-full flex items-center justify-center shrink-0",
+                                  note.type === "user" ? "bg-emerald-500/20" : "bg-violet-500/20",
+                                )}>
+                                  <svg className={cn("h-2 w-2", note.type === "user" ? "text-emerald-600" : "text-violet-600")} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                                  </svg>
+                                </div>
+                                <span className={cn(
+                                  "text-[8px] font-bold uppercase tracking-wider truncate",
+                                  note.type === "user" ? "text-emerald-600/70" : "text-violet-600/70",
+                                )} title={note.segmentTitle}>
+                                  {note.segmentTitle || "Segment"} · {note.type === "user" ? "My Notes" : "AI Notes"}
+                                </span>
+                              </div>
+                              {note.title && (
+                                <p className="text-[11px] font-semibold text-foreground/80 truncate mb-0.5" title={note.title}>{note.title}</p>
+                              )}
+                              <p className="text-[10px] text-foreground/60 leading-snug line-clamp-2">{note.text}</p>
+                            </motion.button>
+                          ))}
+                        </div>
+                      )}
 
-              {/* Note input row */}
+                      {/* Active block-level notes */}
+                      {(() => {
+                        const blockNotes = notes.filter((n) => !n.isSegmentNote);
+                        const groups: { blockId: string | undefined; blockTitle: string | undefined; notes: typeof blockNotes }[] = [];
+                        const grouped = new Map<string, typeof blockNotes>();
+                        const ungrouped: typeof blockNotes = [];
+                        for (const n of blockNotes) {
+                          if (n.blockId) {
+                            const arr = grouped.get(n.blockId) || [];
+                            arr.push(n);
+                            grouped.set(n.blockId, arr);
+                          } else {
+                            ungrouped.push(n);
+                          }
+                        }
+                        for (const [blockId, gNotes] of grouped) {
+                          groups.push({ blockId, blockTitle: gNotes[0].blockTitle, notes: gNotes });
+                        }
+                        if (ungrouped.length > 0) {
+                          groups.push({ blockId: undefined, blockTitle: undefined, notes: ungrouped });
+                        }
+                        if (groups.length === 0) return null;
+
+                        return (
+                          <div className="flex gap-2.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                            {groups.map((group) => (
+                              <div key={group.blockId || "ungrouped"} className="shrink-0 min-w-[160px] max-w-[240px]">
+                                {group.blockTitle && (
+                                  <p className="text-[8px] font-bold uppercase tracking-wider text-muted-foreground/40 mb-1 truncate px-0.5" title={group.blockTitle}>
+                                    {group.blockTitle}
+                                  </p>
+                                )}
+                                <div className="space-y-1.5">
+                                  {group.notes.map((note) => (
+                                    <motion.button
+                                      key={note.id}
+                                      initial={{ opacity: 0, scale: 0.9, x: 8 }}
+                                      animate={{ opacity: 1, scale: 1, x: 0 }}
+                                      transition={{ duration: 0.25 }}
+                                      onClick={() => setDetailNote(note)}
+                                      className={cn(
+                                        "w-full text-left rounded-xl border px-3 py-2 cursor-pointer hover:shadow-sm transition-all",
+                                        note.type === "user"
+                                          ? "border-primary/20 bg-primary/5 hover:border-primary/40"
+                                          : "border-amber-500/20 bg-amber-500/5 hover:border-amber-500/40",
+                                      )}
+                                    >
+                                      <div className="flex items-center justify-between gap-1 mb-0.5">
+                                        <span className={cn(
+                                          "text-[8px] font-bold uppercase tracking-wider shrink-0",
+                                          note.type === "user" ? "text-primary/60" : "text-amber-600/60 dark:text-amber-400/60",
+                                        )}>
+                                          {note.type === "user" ? "My Note" : "AI Note"}
+                                        </span>
+                                        {note.createdAt && (
+                                          <span className="text-[7px] text-muted-foreground/35 shrink-0">{formatNoteTime(note.createdAt)}</span>
+                                        )}
+                                      </div>
+                                      {note.title && (
+                                        <p className="text-[11px] font-semibold text-foreground/80 truncate mb-0.5" title={note.title}>{note.title}</p>
+                                      )}
+                                      <p className="text-[10px] text-foreground/60 leading-snug line-clamp-2">{note.text}</p>
+                                    </motion.button>
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Note input row with Editor button */}
               <div className="shrink-0 flex items-center gap-2 px-3 py-1.5">
-          <input
-            ref={noteInputRef}
-            type="text"
-            value={noteInput}
-            onChange={(e) => setNoteInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") handleAddNote(); }}
-            placeholder="Add a note..."
-            className="flex-1 h-6 rounded-md border border-input bg-transparent px-2 text-[11px] text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:ring-1 focus:ring-primary/30 min-w-0"
-          />
-          <AnimatePresence>
-            {noteInput && (
-              <motion.button
-                initial={{ opacity: 0, scale: 0.85 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.85 }}
-                onClick={handleAddNote}
-                className="h-6 px-2 rounded-md bg-primary/10 border border-primary/20 text-[10px] text-primary font-medium hover:bg-primary/20 transition-colors shrink-0"
-              >
-                Add
-              </motion.button>
-            )}
-          </AnimatePresence>
+                <input
+                  ref={noteInputRef}
+                  type="text"
+                  value={noteInput}
+                  onChange={(e) => setNoteInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") handleAddNote(); }}
+                  placeholder="Quick note..."
+                  className="flex-1 h-6 rounded-md border border-input bg-transparent px-2 text-[11px] text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:ring-1 focus:ring-primary/30 min-w-0"
+                />
+                <AnimatePresence>
+                  {noteInput && (
+                    <motion.button
+                      initial={{ opacity: 0, scale: 0.85 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.85 }}
+                      onClick={handleAddNote}
+                      className="h-6 px-2 rounded-md bg-primary/10 border border-primary/20 text-[10px] text-primary font-medium hover:bg-primary/20 transition-colors shrink-0"
+                    >
+                      Add
+                    </motion.button>
+                  )}
+                </AnimatePresence>
+                <button
+                  onClick={() => {
+                    setEditorTitle(activeBlock?.title || "");
+                    setEditorBody("");
+                    setEditorOpen(true);
+                  }}
+                  title="Open note editor"
+                  className="h-6 px-2 rounded-md border border-border text-[10px] text-muted-foreground font-medium hover:bg-secondary hover:text-foreground transition-colors shrink-0 flex items-center gap-1"
+                >
+                  <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                  </svg>
+                  Editor
+                </button>
               </div>
             </div>
           </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ─────────────────── NOTE DETAIL MODAL ──────────────────────────── */}
+      <AnimatePresence>
+        {detailNote && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="absolute inset-0 z-40 bg-background/75 backdrop-blur-sm"
+              onClick={() => setDetailNote(null)}
+            />
+            <motion.div
+              initial={{ opacity: 0, y: 18, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 14, scale: 0.96 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="absolute inset-x-6 top-[15%] bottom-[15%] z-50 flex flex-col rounded-xl border border-border bg-background/98 shadow-2xl overflow-hidden max-w-lg mx-auto"
+            >
+              {/* Header */}
+              <div className="shrink-0 px-4 pt-3 pb-2.5 border-b border-border flex items-start justify-between gap-3">
+                <div className="flex-1 min-w-0">
+                  {detailNote.title && (
+                    <p className="text-sm font-semibold text-foreground leading-snug mb-0.5">{detailNote.title}</p>
+                  )}
+                  <div className="flex items-center gap-2 text-[9px] text-muted-foreground/60">
+                    <span className={cn(
+                      "font-bold uppercase tracking-wider",
+                      detailNote.type === "user" ? "text-primary/70" : "text-amber-600/70 dark:text-amber-400/70",
+                    )}>
+                      {detailNote.type === "user" ? "My Note" : "AI Note"}
+                    </span>
+                    {detailNote.blockTitle && (
+                      <>
+                        <span>·</span>
+                        <span className="truncate max-w-[120px]" title={detailNote.blockTitle}>{detailNote.blockTitle}</span>
+                      </>
+                    )}
+                    {detailNote.segmentTitle && (
+                      <>
+                        <span>·</span>
+                        <span className="truncate max-w-[120px]" title={detailNote.segmentTitle}>{detailNote.segmentTitle}</span>
+                      </>
+                    )}
+                    {detailNote.createdAt && (
+                      <>
+                        <span>·</span>
+                        <span>{formatNoteTime(detailNote.createdAt)}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <motion.button
+                  whileHover={{ scale: 1.1 }}
+                  whileTap={{ scale: 0.9 }}
+                  onClick={() => setDetailNote(null)}
+                  className="h-6 w-6 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors shrink-0"
+                >
+                  <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </motion.button>
+              </div>
+              {/* Body — rendered with markdown */}
+              <div className="flex-1 overflow-y-auto px-4 py-3">
+                <SimpleMarkdown text={detailNote.text} />
+              </div>
+              {/* Footer */}
+              <div className="shrink-0 px-4 pb-3 pt-2 border-t border-border">
+                <button
+                  onClick={() => setDetailNote(null)}
+                  className="w-full h-8 rounded-lg bg-secondary border border-border text-foreground text-xs font-medium hover:bg-secondary/80 transition-colors"
+                >
+                  Close
+                </button>
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* ─────────────────── NOTE EDITOR MODAL ─────────────────────────── */}
+      <AnimatePresence>
+        {editorOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="absolute inset-0 z-40 bg-background/75 backdrop-blur-sm"
+              onClick={() => setEditorOpen(false)}
+            />
+            <motion.div
+              initial={{ opacity: 0, y: 18, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 14, scale: 0.96 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="absolute inset-x-6 top-[10%] bottom-[10%] z-50 flex flex-col rounded-xl border border-border bg-background/98 shadow-2xl overflow-hidden max-w-lg mx-auto"
+            >
+              {/* Header */}
+              <div className="shrink-0 px-4 pt-3 pb-2.5 border-b border-border flex items-center justify-between">
+                <span className="text-xs font-semibold text-foreground">New Note</span>
+                <motion.button
+                  whileHover={{ scale: 1.1 }}
+                  whileTap={{ scale: 0.9 }}
+                  onClick={() => setEditorOpen(false)}
+                  className="h-6 w-6 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+                >
+                  <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </motion.button>
+              </div>
+              {/* Title input */}
+              <div className="shrink-0 px-4 pt-3 pb-1">
+                <input
+                  type="text"
+                  value={editorTitle}
+                  onChange={(e) => setEditorTitle(e.target.value)}
+                  placeholder="Note title (optional)"
+                  className="w-full h-8 rounded-md border border-input bg-transparent px-3 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:ring-1 focus:ring-primary/30"
+                  autoFocus
+                />
+              </div>
+              {/* Body textarea */}
+              <div className="flex-1 px-4 py-2 min-h-0">
+                <textarea
+                  value={editorBody}
+                  onChange={(e) => setEditorBody(e.target.value)}
+                  placeholder="Write your note... (supports **bold**, *italic*, `code`, headings with #, and lists with -)"
+                  className="w-full h-full rounded-md border border-input bg-transparent px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:ring-1 focus:ring-primary/30 resize-none"
+                />
+              </div>
+              {/* Footer */}
+              <div className="shrink-0 px-4 pb-3 pt-2 border-t border-border flex items-center justify-end gap-2">
+                <button
+                  onClick={() => setEditorOpen(false)}
+                  className="h-8 px-4 rounded-lg border border-border text-foreground text-xs font-medium hover:bg-secondary transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleEditorSave}
+                  disabled={!editorBody.trim()}
+                  className="h-8 px-4 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Save Note
+                </button>
+              </div>
+            </motion.div>
+          </>
         )}
       </AnimatePresence>
 
