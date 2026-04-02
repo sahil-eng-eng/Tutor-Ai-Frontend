@@ -38,6 +38,7 @@ export type SSETextEvent = {
   value: string;
   is_visual_hint?: boolean;
   readable_text?: string;
+  hinglish?: string;
 };
 
 export type SSEPauseEvent = {
@@ -103,6 +104,7 @@ export type SSESectionStartEvent = {
   heading: string;
   importance?: string;
   readable_text?: string;
+  hinglish?: string;
   chunk?: number;
 };
 
@@ -128,6 +130,7 @@ export type SSEListItemEvent = {
   type: "list_item";
   value: string;
   readable_text?: string;
+  hinglish?: string;
   chunk?: number;
 };
 
@@ -139,6 +142,7 @@ export type SSEQuestionEvent = {
   options: string[];
   answer: string;
   readable_text?: string;
+  hinglish?: string;
   chunk?: number;
 };
 

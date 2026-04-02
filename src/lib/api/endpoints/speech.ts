@@ -21,6 +21,11 @@ export const speechApi = {
     axiosInstance
       .post<ApiResponse<VoiceParamsResponse>>("/speech/voice-params", data)
       .then((r) => r.data),
+
+  toHinglish: (texts: string[]) =>
+    axiosInstance
+      .post<ApiResponse<{ texts: string[] }>>("/speech/to-hinglish", { texts })
+      .then((r) => r.data),
 };
 
 // ── REACT QUERY HOOKS ───────────────────────────────────────

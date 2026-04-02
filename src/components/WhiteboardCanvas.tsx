@@ -483,7 +483,7 @@ function BlockImagePanel({ imageUrl, blockTitle }: { imageUrl?: string | null; b
               <motion.div
                 animate={{ opacity: [0.3, 0.6, 0.3] }}
                 transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
-                className="w-[90%] aspect-[4/3] rounded-lg bg-gradient-to-br from-primary/10 via-primary/5 to-secondary/20 border border-primary/10"
+                className="w-[90%] aspect-[16/9] rounded-lg bg-gradient-to-br from-primary/10 via-primary/5 to-secondary/20 border border-primary/10"
               />
               <span className="text-[9px] text-muted-foreground/40 font-medium">Generating image...</span>
             </motion.div>
@@ -514,6 +514,253 @@ function BlockImagePanel({ imageUrl, blockTitle }: { imageUrl?: string | null; b
   );
 }
 
+// ── Image float panel (right-floated inside active block, text wraps around) ─
+
+type ImageFloatEntry = { url: string | null; alt: string };
+
+// Default dimensions for the floating image panel
+const IMG_FLOAT_DEFAULT_W = 340;
+const IMG_FLOAT_DEFAULT_H = 240;
+const IMG_FLOAT_MIN_W = 160;
+const IMG_FLOAT_MIN_H = 120;
+const IMG_FLOAT_MAX_W = 640;
+const IMG_FLOAT_MAX_H = 560;
+
+function BlockImageFloat({ images }: { images: ImageFloatEntry[] }) {
+  const [merged, setMerged] = useState(false);
+  const [sliderIdx, setSliderIdx] = useState(0);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+
+  // ── Resizable state ────────────────────────────────────────────────────
+  const [dims, setDims] = useState({ width: IMG_FLOAT_DEFAULT_W, height: IMG_FLOAT_DEFAULT_H });
+  const [isResizing, setIsResizing] = useState(false);
+  const dragOrigin = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+
+  const startResize = useCallback((e: React.MouseEvent, kind: "sw" | "w" | "s") => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragOrigin.current = { x: e.clientX, y: e.clientY, w: dims.width, h: dims.height };
+    setIsResizing(true);
+
+    const onMove = (ev: MouseEvent) => {
+      if (!dragOrigin.current) return;
+      // Horizontal: panel is right-floated, so dragging LEFT (negative dx) expands it
+      const dx = ev.clientX - dragOrigin.current.x;
+      const dy = ev.clientY - dragOrigin.current.y;
+      setDims((prev) => ({
+        width: kind === "s" ? prev.width : Math.max(IMG_FLOAT_MIN_W, Math.min(IMG_FLOAT_MAX_W, dragOrigin.current!.w - dx)),
+        height: kind === "w" ? prev.height : Math.max(IMG_FLOAT_MIN_H, Math.min(IMG_FLOAT_MAX_H, dragOrigin.current!.h + dy)),
+      }));
+    };
+    const onUp = () => {
+      dragOrigin.current = null;
+      setIsResizing(false);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }, [dims.width, dims.height]);
+
+  // Clamp slider index if the images array shrinks
+  useEffect(() => {
+    if (images.length > 0 && sliderIdx >= images.length) {
+      setSliderIdx(images.length - 1);
+    }
+  }, [images.length, sliderIdx]);
+
+  if (images.length === 0) return null;
+
+  const hasMultiple = images.length > 1;
+  const showMergePrompt = hasMultiple && !merged;
+  const currentImg = images[sliderIdx];
+
+  // Resolve lightbox src safely
+  const lightboxSrc =
+    lightboxIdx !== null && typeof images[lightboxIdx]?.url === "string"
+      ? (images[lightboxIdx].url as string)
+      : null;
+
+  // Per-image height: in stacked mode divide evenly so all images fit, with a cap
+  const stackImgH = Math.min(dims.height, Math.floor(dims.height / Math.max(1, images.length)));
+
+  return (
+    <div
+      className="float-right ml-4 mb-3 space-y-1.5 relative select-none"
+      style={{ width: dims.width }}
+    >
+      {/* Merge into Slider prompt — appears once 2+ images exist */}
+      <AnimatePresence>
+        {showMergePrompt && (
+          <motion.button
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            onClick={() => setMerged(true)}
+            className="w-full flex items-center justify-center gap-1.5 rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-1.5 text-[10px] font-medium text-primary hover:bg-primary/10 transition-colors"
+          >
+            <svg className="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16" />
+            </svg>
+            Merge into Slider
+          </motion.button>
+        )}
+      </AnimatePresence>
+
+      {/* ── Merged slider mode ── */}
+      {merged ? (
+        <div
+          className="relative rounded-lg overflow-hidden border border-border/40 bg-secondary/20"
+          style={{ height: dims.height }}
+        >
+          <AnimatePresence mode="wait">
+            {typeof currentImg?.url === "string" ? (
+              <motion.img
+                key={`slide-${sliderIdx}`}
+                initial={{ opacity: 0, x: 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -14 }}
+                transition={{ duration: 0.22 }}
+                src={currentImg.url}
+                alt={currentImg.alt}
+                className="w-full h-full object-contain cursor-pointer"
+                onClick={() => setLightboxIdx(sliderIdx)}
+              />
+            ) : (
+              <motion.div
+                key={`shimmer-${sliderIdx}`}
+                animate={{ opacity: [0.3, 0.6, 0.3] }}
+                transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
+                className="w-full h-full bg-gradient-to-br from-primary/10 via-primary/5 to-secondary/20"
+              />
+            )}
+          </AnimatePresence>
+
+          {/* Navigation arrows */}
+          {images.length > 1 && (
+            <>
+              <button
+                onClick={(e) => { e.stopPropagation(); setSliderIdx((c) => (c - 1 + images.length) % images.length); }}
+                className="absolute left-1.5 top-1/2 -translate-y-1/2 h-6 w-6 rounded-full bg-black/40 text-white flex items-center justify-center hover:bg-black/60 transition-colors"
+              >
+                <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+                </svg>
+              </button>
+              <button
+                onClick={(e) => { e.stopPropagation(); setSliderIdx((c) => (c + 1) % images.length); }}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 h-6 w-6 rounded-full bg-black/40 text-white flex items-center justify-center hover:bg-black/60 transition-colors"
+              >
+                <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                </svg>
+              </button>
+
+              {/* Dot indicators */}
+              <div className="absolute bottom-2 inset-x-0 flex items-center justify-center gap-1.5">
+                {images.map((_, i) => (
+                  <button
+                    key={i}
+                    onClick={(e) => { e.stopPropagation(); setSliderIdx(i); }}
+                    className={cn(
+                      "rounded-full transition-all",
+                      i === sliderIdx ? "h-1.5 w-3 bg-white" : "h-1.5 w-1.5 bg-white/50 hover:bg-white/70",
+                    )}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      ) : (
+        /* ── Stacked mode — one tile per visual hint ── */
+        <div className="space-y-2">
+          {images.map((img, i) => (
+            <motion.div
+              key={i}
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ delay: i * 0.08, duration: 0.3 }}
+              className="relative rounded-lg overflow-hidden border border-border/40 bg-secondary/20"
+              style={{ height: stackImgH }}
+            >
+              {typeof img.url === "string" ? (
+                <div className="w-full h-full cursor-pointer group" onClick={() => setLightboxIdx(i)}>
+                  <img
+                    src={img.url}
+                    alt={img.alt}
+                    className="w-full h-full object-contain"
+                  />
+                  <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors flex items-center justify-center">
+                    <div className="opacity-0 group-hover:opacity-100 transition-opacity bg-black/50 rounded-full p-1.5">
+                      <svg className="h-3 w-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7" />
+                      </svg>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center gap-1.5">
+                  <motion.div
+                    animate={{ opacity: [0.3, 0.6, 0.3] }}
+                    transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
+                    className="w-full h-full absolute inset-0 bg-gradient-to-br from-primary/10 via-primary/5 to-secondary/20"
+                  />
+                  <span className="relative text-[9px] text-muted-foreground/40 font-medium">Generating...</span>
+                </div>
+              )}
+            </motion.div>
+          ))}
+        </div>
+      )}
+
+      {/* ── Resize handles ─────────────────────────────────────────────────
+           • Bottom-left corner  → resize both width + height   (sw)
+           • Left edge           → resize width only             (w)
+           • Bottom edge         → resize height only            (s)
+           Panel is right-floated: dragging left expands width.
+      ──────────────────────────────────────────────────────────────────── */}
+      {/* Left-edge drag strip */}
+      <div
+        className="absolute top-0 left-0 w-1.5 cursor-ew-resize hover:bg-primary/20 active:bg-primary/40 transition-colors rounded-l"
+        onMouseDown={(e) => startResize(e, "w")}
+        style={{ bottom: 12 }}
+      />
+      {/* Bottom-edge drag strip */}
+      <div
+        className="absolute bottom-0 h-1.5 cursor-ns-resize hover:bg-primary/20 active:bg-primary/40 transition-colors rounded-b"
+        onMouseDown={(e) => startResize(e, "s")}
+        style={{ left: 12, right: 0 }}
+      />
+      {/* Corner handle — drag to resize both */}
+      <div
+        className={cn(
+          "absolute bottom-0 left-0 h-4 w-4 cursor-sw-resize rounded-bl flex items-end justify-start p-0.5 transition-opacity",
+          isResizing ? "opacity-100" : "opacity-40 hover:opacity-100",
+        )}
+        onMouseDown={(e) => startResize(e, "sw")}
+      >
+        <svg viewBox="0 0 8 8" className="h-2.5 w-2.5 text-muted-foreground/60" fill="currentColor">
+          <rect x="1" y="0" width="2" height="8" rx="1" />
+          <rect x="0" y="5" width="8" height="2" rx="1" />
+          <rect x="1" y="5" width="2" height="2" rx="0.5" />
+        </svg>
+      </div>
+
+      {/* Lightbox */}
+      <AnimatePresence>
+        {lightboxSrc && (
+          <ImageLightbox
+            src={lightboxSrc}
+            alt={lightboxIdx !== null ? images[lightboxIdx]?.alt : undefined}
+            onClose={() => setLightboxIdx(null)}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 // ── Block content renderer (lives inside the open "TV screen" card) ────────
 
 function BlockContentRenderer({
@@ -534,90 +781,89 @@ function BlockContentRenderer({
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [nodes.length, streamingText]);
 
-  return (
-    <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-0">
-      {nodes.map((node, i) => {
-        if (node.kind === "section") {
-          return (
-            <motion.div key={i} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} className="pt-1 text-center">
-              <p className="text-sm font-semibold text-foreground/80 leading-snug">{node.heading}</p>
-              <div className={cn("h-px w-10 mx-auto mt-1.5 rounded-full opacity-35", dot)} />
-            </motion.div>
-          );
-        }
-        if (node.kind === "visual_hint") {
-          return (
-            <motion.div
-              key={i}
-              initial={{ opacity: 0, y: 6, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              className="rounded-lg overflow-hidden"
-            >
-              {node.image_url ? (
-                <ImageCarousel images={[{ url: node.image_url, alt: node.text }]} />
-              ) : (
-                <div className="flex flex-col items-center gap-2 py-3">
-                  <motion.div
-                    animate={{ opacity: [0.3, 0.6, 0.3] }}
-                    transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
-                    className="w-full aspect-[16/9] max-h-[200px] rounded-lg bg-gradient-to-br from-primary/8 via-secondary/30 to-primary/5 border border-border/30"
-                  />
-                  <span className="text-[9px] text-muted-foreground/40 font-medium">Generating diagram...</span>
-                </div>
-              )}
-            </motion.div>
-          );
-        }
-        if (node.kind === "text") {
-          return (
-            <motion.p key={i} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }} className="text-[13px] text-foreground/85 leading-relaxed">
-              {node.value.replace(/\*\*([^*]+)\*\*/g, "$1")}
-            </motion.p>
-          );
-        }
-        if (node.kind === "list") {
-          return (
-            <motion.div key={i} initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-2">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/60 px-1 pb-0.5">Key Points</p>
-              {node.items.map((item, j) => (
-                <motion.div
-                  key={j}
-                  initial={{ opacity: 0, x: -10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: j * 0.07, duration: 0.28 }}
-                  className="flex items-start gap-3 rounded-xl border border-primary/20 bg-primary/6 px-3.5 py-2.5 shadow-sm"
-                >
-                  <span className="h-5 w-5 rounded-full bg-primary/15 border border-primary/30 text-[10px] font-bold text-primary flex items-center justify-center shrink-0 mt-0.5">
-                    {j + 1}
-                  </span>
-                  <p className="text-[12.5px] text-foreground/90 leading-snug flex-1">{item.replace(/^[•\-*]\s*/, "")}</p>
-                </motion.div>
-              ))}
-            </motion.div>
-          );
-        }
-        if (node.kind === "question") {
-          return <QuestionCard key={i} question={node.question} options={node.options} answer={node.answer} />;
-        }
-        return null;
-      })}
+  // Separate visual hints (→ right-float panel) from other content (→ inline flow)
+  const visualHints = useMemo(
+    () => nodes.filter((n): n is Extract<RenderNode, { kind: "visual_hint" }> => n.kind === "visual_hint"),
+    [nodes],
+  );
+  const contentNodes = useMemo(
+    () => nodes.filter((n) => n.kind !== "visual_hint"),
+    [nodes],
+  );
+  const imageEntries = useMemo(
+    () => visualHints.map((vh) => ({ url: vh.image_url ?? null, alt: vh.text })),
+    [visualHints],
+  );
 
-      {/* TTS-synced streaming text — animated while the current chunk is being spoken */}
-      {streamingText && (
-        <motion.div
-          key="streaming-text"
-          initial={{ opacity: 0, y: 4 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="text-[13px] text-foreground leading-relaxed"
-        >
-          <AnimatedText text={streamingText} />
-          <motion.span
-            animate={{ opacity: [1, 0, 1] }}
-            transition={{ duration: 0.65, repeat: Infinity }}
-            className={cn("inline-block w-[2px] h-[1em] ml-1 align-[-1px] rounded-full", dot)}
-          />
-        </motion.div>
-      )}
+  return (
+    <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3 min-h-0">
+      {/* Float panel anchored to the right — text content wraps around it */}
+      {visualHints.length > 0 && <BlockImageFloat images={imageEntries} />}
+
+      <div className="space-y-3">
+        {contentNodes.map((node, i) => {
+          if (node.kind === "section") {
+            return (
+              <motion.div key={i} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} className="pt-1 text-center">
+                <p className="text-sm font-semibold text-foreground/80 leading-snug">{node.heading}</p>
+                <div className={cn("h-px w-10 mx-auto mt-1.5 rounded-full opacity-35", dot)} />
+              </motion.div>
+            );
+          }
+          if (node.kind === "text") {
+            return (
+              <motion.p key={i} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }} className="text-[13px] text-foreground/85 leading-relaxed">
+                {node.value.replace(/\*\*([^*]+)\*\*/g, "$1")}
+              </motion.p>
+            );
+          }
+          if (node.kind === "list") {
+            return (
+              <motion.div key={i} initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-2">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/60 px-1 pb-0.5">Key Points</p>
+                {node.items.map((item, j) => (
+                  <motion.div
+                    key={j}
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: j * 0.07, duration: 0.28 }}
+                    className="flex items-start gap-3 rounded-xl border border-primary/20 bg-primary/6 px-3.5 py-2.5 shadow-sm"
+                  >
+                    <span className="h-5 w-5 rounded-full bg-primary/15 border border-primary/30 text-[10px] font-bold text-primary flex items-center justify-center shrink-0 mt-0.5">
+                      {j + 1}
+                    </span>
+                    <p className="text-[12.5px] text-foreground/90 leading-snug flex-1">{item.replace(/^[•\-*]\s*/, "")}</p>
+                  </motion.div>
+                ))}
+              </motion.div>
+            );
+          }
+          if (node.kind === "question") {
+            return <QuestionCard key={i} question={node.question} options={node.options} answer={node.answer} />;
+          }
+          return null;
+        })}
+
+        {/* TTS-synced streaming text — animated while the current chunk is being spoken */}
+        {streamingText && (
+          <motion.div
+            key="streaming-text"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="text-[13px] text-foreground leading-relaxed"
+          >
+            <AnimatedText text={streamingText} />
+            <motion.span
+              animate={{ opacity: [1, 0, 1] }}
+              transition={{ duration: 0.65, repeat: Infinity }}
+              className={cn("inline-block w-[2px] h-[1em] ml-1 align-[-1px] rounded-full", dot)}
+            />
+          </motion.div>
+        )}
+      </div>
+
+      {/* Clear the float so the container expands past the image panel */}
+      <div style={{ clear: "both" }} />
     </div>
   );
 }
@@ -1439,7 +1685,7 @@ export const WhiteboardCanvas = memo(function WhiteboardCanvas({
         </AnimatePresence>
 
         {/* Main screen — active block TV or idle */}
-        <div className="flex-1 relative min-w-0 overflow-y-auto">
+        <div className="flex-1 relative min-w-[200px] overflow-hidden">
           <AnimatePresence mode="wait">
             {activeBlock && !miniPlayerActive ? (
               /* ── ACTIVE BLOCK: fills the main screen like a TV ── */

@@ -125,6 +125,13 @@ export type SessionConfigResponse = {
   personality: ModelPersonality;
   study_level: StudyLevel;
   language: string;
+  voice_id?: string | null;
+  extra?: {
+    tts?: {
+      hinglish_enabled?: boolean;
+    };
+    [key: string]: unknown;
+  } | null;
   updated_at: string;
 };
 
@@ -138,6 +145,7 @@ export type SessionResponse = {
   language: string;
   duration_type: DurationType;
   duration_minutes: number | null;
+  voice_id?: string | null;
   session_mode: SessionMode;
   study_level: StudyLevel;
   entire_session_type: SessionType;

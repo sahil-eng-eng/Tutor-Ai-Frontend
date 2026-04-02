@@ -108,7 +108,7 @@ const personalities = [
   { id: "calm", label: "Calm", desc: "Zen-like teaching", icon: Sun },
 ];
 
-const languages = ["English", "Hindi", "Tamil", "Telugu", "Kannada", "Malayalam", "Bengali"];
+const languages = ["English", "Hinglish", "Hindi", "Tamil", "Telugu", "Kannada", "Malayalam", "Bengali"];
 const levels = ["Beginner", "Intermediate", "Advanced"];
 const depths = [
   { id: "overview", label: "Overview", desc: "Quick concept summary" },
@@ -767,7 +767,7 @@ export default function CreateSession() {
 
   return (
     <AppLayout>
-      <div className="p-4 sm:p-5 lg:p-6 max-w-2xl mx-auto space-y-6 pb-20">
+      <div className="p-4 sm:p-5 lg:p-8 mx-auto space-y-6 pb-20">
         <FadeIn>
           <div>
             <h1 className="text-lg font-display font-bold text-foreground">Create Study Session</h1>

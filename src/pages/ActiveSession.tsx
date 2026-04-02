@@ -228,7 +228,14 @@ export default function ActiveSession() {
   // Track whether session data has loaded at least once so the SSE useEffect
   // can guard on it without putting `session` in its deps array.
   const sessionLoadedRef = useRef(false);
-  useEffect(() => { if (session) sessionLoadedRef.current = true; });
+  useEffect(() => {
+    if (session) {
+      sessionLoadedRef.current = true;
+      if (session.model_personality) {
+        audioQueue.setPersonality(session.model_personality);
+      }
+    }
+  });
 
   const formatTime = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
@@ -403,22 +410,26 @@ export default function ActiveSession() {
         setCurrentEmotion(ev.value);
         audioQueue.setEmotion(ev.value);
         break;
-      case "text":
+      case "text": {
         // Skip text chunks with is_visual_hint=true — the visual_hint chunk now
         // carries its own readable_text so the duplicate is no longer needed
         if (ev.is_visual_hint) {
           break;
         }
+        const textDisplay = ev.readable_text || ev.value;
+        const textTts = ev.hinglish || textDisplay;
+        const textIsHinglish = !!ev.hinglish;
         audioQueue.enqueueText(
-          ev.readable_text || ev.value,
-          (cleanText) => setStreamingText(cleanText),
+          textTts,
+          (cleanText) => setStreamingText(textIsHinglish ? textDisplay : cleanText),
           (cleanText) => {
             // Save progress: next event to resume from
             playbackIndexRef.current = idx + 1;
             setStreamingText("");
+            const shownText = textIsHinglish ? textDisplay : cleanText;
             setTranscriptLines((prev) => [
               ...prev,
-              { time: formatTime(elapsedRef.current), text: cleanText },
+              { time: formatTime(elapsedRef.current), text: shownText },
             ]);
             // Also add completed text to the active block content
             setBlockState((prev) =>
@@ -430,7 +441,7 @@ export default function ActiveSession() {
                       ...prev.activeBlock,
                       content: [
                         ...prev.activeBlock.content,
-                        { kind: "text", value: cleanText },
+                        { kind: "text", value: shownText },
                       ],
                     },
                   }
@@ -438,6 +449,7 @@ export default function ActiveSession() {
           },
         );
         break;
+      }
       case "pause":
         audioQueue.enqueueSilence(ev.duration);
         break;
@@ -519,11 +531,12 @@ export default function ActiveSession() {
       case "section_start": {
         const heading = ev.heading;
         const sectionReadable = ev.readable_text;
+        const sectionTts = ev.hinglish || sectionReadable;
         if (sectionReadable) {
           // Stream the section heading word-by-word, then render the heading UI
           audioQueue.enqueueText(
-            sectionReadable,
-            (cleanText) => setStreamingText(cleanText),
+            sectionTts!,
+            () => setStreamingText(sectionReadable),
             () => {
               setStreamingText("");
               setBlockState((prev) =>
@@ -645,10 +658,11 @@ export default function ActiveSession() {
       case "list_item": {
         const itemValue = ev.value;
         const itemReadable = ev.readable_text || itemValue;
+        const itemTts = ev.hinglish || itemReadable;
         // Stream readable_text word-by-word, then render the styled list card
         audioQueue.enqueueText(
-          itemReadable,
-          (cleanText) => setStreamingText(cleanText),
+          itemTts,
+          () => setStreamingText(itemReadable),
           () => {
             playbackIndexRef.current = idx + 1;
             setStreamingText("");
@@ -685,11 +699,12 @@ export default function ActiveSession() {
       case "question": {
         const { question, options, answer } = ev;
         const qReadable = ev.readable_text;
+        const qTts = ev.hinglish || qReadable;
         if (qReadable) {
           // Stream the question + options text word-by-word, then render the MCQ card
           audioQueue.enqueueText(
-            qReadable,
-            (cleanText) => setStreamingText(cleanText),
+            qTts!,
+            () => setStreamingText(qReadable),
             () => {
               playbackIndexRef.current = idx + 1;
               setStreamingText("");
@@ -1112,20 +1127,19 @@ export default function ActiveSession() {
 
   const handlePause = async () => {
     if (isPaused) {
-      // -- Resume: replay from saved buffer position, no backend SSE re-hit --
+      // -- Resume: resume TTS from where it paused --
       setIsPaused(false);
       try {
         await startMutation.mutateAsync(sessionId);
       } catch {
         // already in_progress is fine
       }
-      replayFromBuffer(playbackIndexRef.current);
+      audioQueue.resume();
     } else {
-      // -- Pause: stop TTS, save position (already tracked by onEnd) --
+      // -- Pause: freeze TTS queue + current utterance in place --
       sseRef.current?.close();
       sseRef.current = null;
-      audioQueue.clear();   // clears queue + discards drainResolve
-      setStreamingText("");
+      audioQueue.pause();
       setIsPaused(true);
       try {
         await pauseMutation.mutateAsync(sessionId);
@@ -1136,6 +1150,9 @@ export default function ActiveSession() {
   };
 
   const handleEndSession = async () => {
+    audioQueue.destroy();
+    sseRef.current?.close();
+    sseRef.current = null;
     try {
       const res = await endMutation.mutateAsync(sessionId);
       setGoodbyeMessage(res.data.goodbye_message ?? "Session complete!");
